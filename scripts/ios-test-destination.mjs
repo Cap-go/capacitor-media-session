@@ -6,17 +6,18 @@ const payload = JSON.parse(raw);
 const runtimes = Object.keys(payload.devices ?? {}).sort().reverse();
 
 for (const runtime of runtimes) {
+  if (!runtime.includes('iOS')) {
+    continue;
+  }
   const device = (payload.devices[runtime] ?? []).find(
-    (entry) => entry.isAvailable && typeof entry.name === 'string' && entry.name.startsWith('iPhone'),
+    (entry) => entry.isAvailable && typeof entry.udid === 'string' && entry.udid.length > 0,
   );
   if (!device) {
     continue;
   }
-  const osMatch = runtime.match(/iOS-(\d+)-(\d+)/);
-  const os = osMatch ? `${osMatch[1]}.${osMatch[2]}` : 'latest';
-  process.stdout.write(`platform=iOS Simulator,name=${device.name},OS=${os}`);
+  process.stdout.write(`platform=iOS Simulator,id=${device.udid}`);
   process.exit(0);
 }
 
-process.stderr.write('No available iPhone simulator found\n');
+process.stderr.write('No available iOS simulator found\n');
 process.exit(1);

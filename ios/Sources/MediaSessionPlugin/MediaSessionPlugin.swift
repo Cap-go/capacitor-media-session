@@ -19,10 +19,13 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var nowPlayingInfo: [String: Any] = [:]
     private var actionTargetTokens: [String: Any] = [:]
+    private var metadataRequestGeneration: UInt64 = 0
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).
     @objc func setMetadata(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            self.metadataRequestGeneration &+= 1
+            let requestGeneration = self.metadataRequestGeneration
             let title = call.getString("title")
             let artist = call.getString("artist")
             let album = call.getString("album")
@@ -32,18 +35,24 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                let firstArtwork = artworkArray[0] as? [String: Any],
                let src = firstArtwork["src"] as? String {
                 self.loadArtwork(from: src) { image in
-                    let artwork = image.map { loadedImage in
-                        MPMediaItemArtwork(boundsSize: loadedImage.size) { _ in loadedImage }
+                    DispatchQueue.main.async {
+                        guard requestGeneration == self.metadataRequestGeneration else {
+                            call.resolve()
+                            return
+                        }
+                        let artwork = image.map { loadedImage in
+                            MPMediaItemArtwork(boundsSize: loadedImage.size) { _ in loadedImage }
+                        }
+                        self.nowPlayingInfo = NowPlayingInfoMutator.replacingMetadata(
+                            in: self.nowPlayingInfo,
+                            title: title,
+                            artist: artist,
+                            album: album,
+                            artwork: artwork
+                        )
+                        self.publishNowPlayingInfo()
+                        call.resolve()
                     }
-                    self.nowPlayingInfo = NowPlayingInfoMutator.replacingMetadata(
-                        in: self.nowPlayingInfo,
-                        title: title,
-                        artist: artist,
-                        album: album,
-                        artwork: artwork
-                    )
-                    self.publishNowPlayingInfo()
-                    call.resolve()
                 }
                 return
             }
