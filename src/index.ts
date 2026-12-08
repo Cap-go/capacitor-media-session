@@ -19,16 +19,18 @@ const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSessio
   web: () => import('./web').then((m) => new m.MediaSessionWeb()),
 });
 
-let iosActionListenerRegistered = false;
+let iosActionListenerRegistration: Promise<void> | undefined;
 
 async function ensureIosActionListener(): Promise<void> {
-  if (iosActionListenerRegistered || Capacitor.getPlatform() !== 'ios') {
+  if (Capacitor.getPlatform() !== 'ios') {
     return;
   }
-  await MediaSessionNative.addListener('actionHandler', (event) => {
-    dispatchBridgeActionHandler(event);
-  });
-  iosActionListenerRegistered = true;
+  if (!iosActionListenerRegistration) {
+    iosActionListenerRegistration = MediaSessionNative.addListener('actionHandler', (event) => {
+      dispatchBridgeActionHandler(event);
+    }).then(() => undefined);
+  }
+  await iosActionListenerRegistration;
 }
 
 const MediaSession: MediaSessionPlugin = {

@@ -2,6 +2,7 @@ package com.capgo.mediasession;
 
 import android.graphics.Bitmap;
 import com.getcapacitor.JSObject;
+import org.json.JSONObject;
 
 public final class MediaMetadataState {
 
@@ -11,10 +12,22 @@ public final class MediaMetadataState {
     private Bitmap artwork;
 
     public void replaceFromCall(JSObject data) {
-        title = data.has("title") ? data.getString("title", "") : "";
-        artist = data.has("artist") ? data.getString("artist", "") : "";
-        album = data.has("album") ? data.getString("album", "") : "";
+        replaceFromJson(data);
+    }
+
+    void replaceFromJson(JSONObject data) {
+        title = optMetadataString(data, "title");
+        artist = optMetadataString(data, "artist");
+        album = optMetadataString(data, "album");
         artwork = null;
+    }
+
+    private static String optMetadataString(JSONObject data, String key) {
+        if (data == null || !data.has(key) || data.isNull(key)) {
+            return "";
+        }
+        String value = data.optString(key, "");
+        return value == null ? "" : value;
     }
 
     public void setArtwork(Bitmap artwork) {

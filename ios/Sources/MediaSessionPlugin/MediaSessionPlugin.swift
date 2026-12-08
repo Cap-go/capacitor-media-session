@@ -32,8 +32,8 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                let firstArtwork = artworkArray[0] as? [String: Any],
                let src = firstArtwork["src"] as? String {
                 self.loadArtwork(from: src) { image in
-                    let artwork = image.map {
-                        MPMediaItemArtwork(boundsSize: $0.size) { _ in $0 }
+                    let artwork = image.map { loadedImage in
+                        MPMediaItemArtwork(boundsSize: loadedImage.size) { _ in loadedImage }
                     }
                     self.nowPlayingInfo = NowPlayingInfoMutator.replacingMetadata(
                         in: self.nowPlayingInfo,
