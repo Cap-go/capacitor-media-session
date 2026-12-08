@@ -26,7 +26,7 @@ export interface ActionHandlerOptions {
 
 export type ActionHandler = (details: ActionDetails) => void;
 
-interface ActionDetails {
+export interface ActionDetails {
   action: MediaSessionAction;
   seekTime?: number | null;
 }
@@ -44,6 +44,7 @@ export interface DiagnosticState {
 export interface MediaSessionPlugin {
   /**
    * Sets metadata of the currently playing media.
+   * Replaces title, artist, album and artwork on each call. Omitted fields are cleared.
    */
   setMetadata(options: MetadataOptions): Promise<void>;
   /**
@@ -52,6 +53,7 @@ export interface MediaSessionPlugin {
   setPlaybackState(options: PlaybackStateOptions): Promise<void>;
   /**
    * Registers a handler for a media session action.
+   * Replaces any prior handler for the same action. Pass null to remove it.
    */
   setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void>;
   /**

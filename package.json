@@ -35,7 +35,8 @@
     "controls"
   ],
   "scripts": {
-    "verify": "npm run verify:ios && npm run verify:android && npm run verify:web",
+    "test": "bun test src/action-handler-bridge.test.ts",
+    "verify": "npm run verify:ios && npm run verify:android && npm run verify:web && npm run test",
     "verify:ios": "xcodebuild -scheme CapgoCapacitorMediaSession -destination generic/platform=iOS",
     "verify:android": "cd android && ./gradlew clean build test && cd ..",
     "verify:web": "npm run build",

@@ -36,10 +36,7 @@ public class MediaSessionPlugin extends Plugin {
 
     private boolean startServiceOnlyDuringPlayback = true;
 
-    private String title = "";
-    private String artist = "";
-    private String album = "";
-    private Bitmap artwork;
+    private final MediaMetadataState metadata = new MediaMetadataState();
     private String playbackState = "none";
     private double duration = 0.0;
     private double position = 0.0;
@@ -176,10 +173,10 @@ public class MediaSessionPlugin extends Plugin {
         if (service == null) {
             return;
         }
-        service.setTitle(title);
-        service.setArtist(artist);
-        service.setAlbum(album);
-        service.setArtwork(artwork);
+        service.setTitle(metadata.getTitle());
+        service.setArtist(metadata.getArtist());
+        service.setAlbum(metadata.getAlbum());
+        service.setArtwork(metadata.getArtwork());
         service.update();
     }
 
@@ -243,19 +240,19 @@ public class MediaSessionPlugin extends Plugin {
 
     @PluginMethod
     public void setMetadata(PluginCall call) {
-        title = call.getString("title", title);
-        artist = call.getString("artist", artist);
-        album = call.getString("album", album);
+        metadata.replaceFromCall(call.getData());
 
         try {
-            JSArray artworkArray = call.getArray("artwork");
-            if (artworkArray != null) {
-                List<JSONObject> artworkList = artworkArray.toList();
-                for (JSONObject artworkJson : artworkList) {
-                    String src = artworkJson.optString("src", null);
-                    if (src != null) {
-                        artwork = urlToBitmap(src);
-                        break;
+            if (call.getData().has("artwork")) {
+                JSArray artworkArray = call.getArray("artwork");
+                if (artworkArray != null) {
+                    List<JSONObject> artworkList = artworkArray.toList();
+                    for (JSONObject artworkJson : artworkList) {
+                        String src = artworkJson.optString("src", null);
+                        if (src != null) {
+                            metadata.setArtwork(urlToBitmap(src));
+                            break;
+                        }
                     }
                 }
             }
@@ -299,15 +296,32 @@ public class MediaSessionPlugin extends Plugin {
 
     @PluginMethod(returnType = PluginMethod.RETURN_CALLBACK)
     public void setActionHandler(PluginCall call) {
-        call.setKeepAlive(true);
         String action = call.getString("action");
-        if (action != null) {
-            actionHandlers.put(action, call);
+        if (action == null) {
+            call.resolve();
+            return;
+        }
+
+        boolean enabled = call.getBoolean("enabled", true);
+        if (!enabled) {
+            PluginCall existing = actionHandlers.remove(action);
+            if (existing != null) {
+                existing.release(getBridge());
+            }
+            call.resolve();
             if (service != null) {
                 service.updatePossibleActions();
             }
-        } else {
-            call.resolve();
+            return;
+        }
+
+        PluginCall previous = actionHandlers.put(action, call);
+        if (previous != null && previous != call) {
+            previous.release(getBridge());
+        }
+        call.setKeepAlive(true);
+        if (service != null) {
+            service.updatePossibleActions();
         }
     }
 
