@@ -3,23 +3,28 @@ package com.capgo.mediasession;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
-import org.json.JSONObject;
+import com.getcapacitor.JSObject;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest = Config.NONE, sdk = 34)
 public class MediaMetadataStateTest {
 
     @Test
-    public void replaceFromCall_clearsMissingFields() throws Exception {
+    public void replaceFromCall_clearsMissingFields() {
         MediaMetadataState state = new MediaMetadataState();
-        JSONObject first = new JSONObject();
+        JSObject first = new JSObject();
         first.put("title", "Episode 1");
         first.put("artist", "Podcast");
-        state.replaceFromJson(first);
+        state.replaceFromCall(first);
 
         assertEquals("Episode 1", state.getTitle());
         assertEquals("Podcast", state.getArtist());
 
-        state.replaceFromJson(new JSONObject());
+        state.replaceFromCall(new JSObject());
 
         assertEquals("", state.getTitle());
         assertEquals("", state.getArtist());
@@ -28,11 +33,11 @@ public class MediaMetadataStateTest {
     }
 
     @Test
-    public void replaceFromCall_keepsPlaybackFieldsUntouchedOutsideThisClass() throws Exception {
+    public void replaceFromCall_keepsPlaybackFieldsUntouchedOutsideThisClass() {
         MediaMetadataState state = new MediaMetadataState();
-        JSONObject update = new JSONObject();
+        JSObject update = new JSObject();
         update.put("title", "Song");
-        state.replaceFromJson(update);
+        state.replaceFromCall(update);
         assertEquals("Song", state.getTitle());
         assertEquals("", state.getArtist());
     }

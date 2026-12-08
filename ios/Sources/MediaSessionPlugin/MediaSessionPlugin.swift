@@ -234,7 +234,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         action: String,
         enabled: Bool,
         command: MPRemoteCommand,
-        handler: @escaping MPRemoteCommandHandler
+        handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
     ) {
         removeActionTarget(for: action, command: command)
         guard enabled else {
