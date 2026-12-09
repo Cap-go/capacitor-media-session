@@ -19,6 +19,8 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     func testPlayAndPauseRemoteCommandsReachActionHandlerListener() {
         registerActionHandler(action: "play")
         registerActionHandler(action: "pause")
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("pause"))
 
         plugin.testingInvokeRemoteCommand("play")
         plugin.testingInvokeRemoteCommand("pause")
@@ -30,9 +32,11 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
 
     func testReplacedHandlerIsTheOnlyOneThatFires() {
         registerActionHandler(action: "play")
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         let afterFirstRegistration = receivedActions.count
 
         registerActionHandler(action: "play")
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         plugin.testingInvokeRemoteCommand("play")
 
         XCTAssertEqual(afterFirstRegistration, 0)
@@ -42,7 +46,9 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
 
     func testRemovedHandlerDoesNotFire() {
         registerActionHandler(action: "play")
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         removeActionHandler(action: "play")
+        XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
 
         plugin.testingInvokeRemoteCommand("play")
 

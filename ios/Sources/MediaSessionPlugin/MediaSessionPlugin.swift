@@ -288,6 +288,11 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         registeredActionEmitters.removeValue(forKey: action)
     }
 
+    /// Whether `configureActionHandler` currently holds an MPRemoteCommand target token for the action.
+    internal func testingHasRegisteredRemoteTarget(_ action: String) -> Bool {
+        return actionTargetTokens[action] != nil
+    }
+
     /// Invokes the native remote-command path registered for an action (used by XCTest).
     internal func testingInvokeRemoteCommand(_ action: String) {
         registeredActionEmitters[action]?()

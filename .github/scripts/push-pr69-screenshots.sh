@@ -20,7 +20,7 @@ rm -rf "$worktree_dir"
 
 if git ls-remote --heads origin "$branch" | grep -q "$branch"; then
   git fetch origin "$branch"
-  git worktree add "$worktree_dir" "origin/$branch"
+  git worktree add -B "$branch" "$worktree_dir" "origin/$branch"
 else
   git worktree add -b "$branch" "$worktree_dir"
   (
