@@ -1,0 +1,108 @@
+import Capacitor
+import MediaPlayer
+import XCTest
+@testable import MediaSessionPlugin
+
+private final class StubRemoteCommandEvent: MPRemoteCommandEvent {}
+
+@MainActor
+final class MediaSessionPluginActionHandlerTests: XCTestCase {
+    private var plugin: MediaSessionPlugin!
+    private var receivedActions: [[String: Any]] = []
+    private let stubEvent = StubRemoteCommandEvent()
+
+    override func setUp() {
+        super.setUp()
+        receivedActions = []
+        plugin = MediaSessionPlugin()
+        plugin.eventListeners = NSMutableDictionary()
+        addActionHandlerListener()
+    }
+
+    func testPlayAndPauseRemoteCommandsReachActionHandlerListener() {
+        registerActionHandler(action: "play")
+        registerActionHandler(action: "pause")
+
+        plugin.testingInvokeRemoteCommand("play", event: stubEvent)
+        plugin.testingInvokeRemoteCommand("pause", event: stubEvent)
+
+        XCTAssertEqual(receivedActions.count, 2)
+        XCTAssertEqual(receivedActions[0]["action"] as? String, "play")
+        XCTAssertEqual(receivedActions[1]["action"] as? String, "pause")
+    }
+
+    func testReplacedHandlerIsTheOnlyOneThatFires() {
+        registerActionHandler(action: "play")
+        let afterFirstRegistration = receivedActions.count
+
+        registerActionHandler(action: "play")
+        plugin.testingInvokeRemoteCommand("play", event: stubEvent)
+
+        XCTAssertEqual(afterFirstRegistration, 0)
+        XCTAssertEqual(receivedActions.count, 1)
+        XCTAssertEqual(receivedActions.last?["action"] as? String, "play")
+    }
+
+    func testRemovedHandlerDoesNotFire() {
+        registerActionHandler(action: "play")
+        removeActionHandler(action: "play")
+
+        plugin.testingInvokeRemoteCommand("play", event: stubEvent)
+
+        XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    private func addActionHandlerListener() {
+        let listenerCall = CAPPluginCall(
+            callbackId: "action-handler-test-listener",
+            methodName: "addListener",
+            options: ["eventName": "actionHandler"],
+            success: { result, _ in
+                guard let payload = result.data as? [String: Any] else {
+                    return
+                }
+                self.receivedActions.append(payload)
+            },
+            error: { _ in
+                XCTFail("actionHandler listener failed")
+            }
+        )
+        plugin.addListener(listenerCall)
+    }
+
+    private func registerActionHandler(action: String) {
+        let settled = expectation(description: "register \(action)")
+        let call = CAPPluginCall(
+            callbackId: "set-action-\(action)-\(UUID().uuidString)",
+            methodName: "setActionHandler",
+            options: ["action": action, "enabled": true],
+            success: { _, _ in
+                settled.fulfill()
+            },
+            error: { _ in
+                XCTFail("setActionHandler failed for \(action)")
+                settled.fulfill()
+            }
+        )
+        plugin.setActionHandler(call)
+        wait(for: [settled], timeout: 5)
+    }
+
+    private func removeActionHandler(action: String) {
+        let settled = expectation(description: "remove \(action)")
+        let call = CAPPluginCall(
+            callbackId: "remove-action-\(action)",
+            methodName: "setActionHandler",
+            options: ["action": action, "enabled": false],
+            success: { _, _ in
+                settled.fulfill()
+            },
+            error: { _ in
+                XCTFail("removeActionHandler failed for \(action)")
+                settled.fulfill()
+            }
+        )
+        plugin.setActionHandler(call)
+        wait(for: [settled], timeout: 5)
+    }
+}

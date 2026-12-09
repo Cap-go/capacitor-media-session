@@ -19,6 +19,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var nowPlayingInfo: [String: Any] = [:]
     private var actionTargetTokens: [String: Any] = [:]
+    private var registeredRemoteHandlers: [String: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus] = [:]
     private var metadataRequestGeneration: UInt64 = 0
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).
@@ -248,8 +249,10 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         removeActionTarget(for: action, command: command)
         guard enabled else {
             command.isEnabled = false
+            registeredRemoteHandlers.removeValue(forKey: action)
             return
         }
+        registeredRemoteHandlers[action] = handler
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
         command.isEnabled = true
@@ -259,6 +262,15 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         if let token = actionTargetTokens.removeValue(forKey: action) {
             command.removeTarget(token)
         }
+        registeredRemoteHandlers.removeValue(forKey: action)
+    }
+
+    /// Invokes the native remote-command handler registered for an action (used by XCTest).
+    internal func testingInvokeRemoteCommand(_ action: String, event: MPRemoteCommandEvent) {
+        guard let handler = registeredRemoteHandlers[action] else {
+            return
+        }
+        _ = handler(event)
     }
 
     private func configureAudioSessionForNowPlaying() {

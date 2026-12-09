@@ -37,7 +37,7 @@
   "scripts": {
     "test": "bun test src/action-handler-bridge.test.ts",
     "verify": "npm run verify:ios && npm run verify:android && npm run verify:web && npm run test",
-    "verify:ios": "xcodebuild -scheme CapgoCapacitorMediaSession -destination generic/platform=iOS build && xcodebuild test -scheme CapgoCapacitorMediaSession -destination \"$(node scripts/ios-test-destination.mjs)\" -skipPackagePluginValidation -parallel-testing-enabled NO",
+    "verify:ios": "xcodebuild -scheme CapgoCapacitorMediaSession -destination generic/platform=iOS build && xcodebuild test -scheme CapgoCapacitorMediaSession -destination \"$(node scripts/ios-test-destination.mjs)\" -skipPackagePluginValidation -parallel-testing-enabled NO -resultBundlePath build/ios-test-results.xcresult",
     "verify:android": "cd android && ./gradlew clean build test && cd ..",
     "verify:web": "npm run build",
     "lint": "npm run eslint && npm run prettier -- --check && npm run swiftlint -- lint",
