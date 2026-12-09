@@ -22,6 +22,21 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     private var registeredActionEmitters: [String: () -> Void] = [:]
     private var metadataRequestGeneration: UInt64 = 0
 
+    internal final class TestingRemoteCommandTargetSpy {
+        private(set) var addedTargets: [(action: String, token: Any)] = []
+        private(set) var removedTargets: [(action: String, token: Any)] = []
+
+        func recordAdd(action: String, token: Any) {
+            addedTargets.append((action, token))
+        }
+
+        func recordRemove(action: String, token: Any) {
+            removedTargets.append((action, token))
+        }
+    }
+
+    internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
+
     /// Sets the Now Playing metadata (title, artist, album, artwork).
     @objc func setMetadata(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -256,6 +271,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         registeredActionEmitters.removeValue(forKey: action)
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
+        testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
         command.isEnabled = true
     }
 
@@ -278,12 +294,14 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
+        testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
         command.isEnabled = true
     }
 
     private func removeActionTarget(for action: String, command: MPRemoteCommand) {
         if let token = actionTargetTokens.removeValue(forKey: action) {
             command.removeTarget(token)
+            testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
         }
         registeredActionEmitters.removeValue(forKey: action)
     }

@@ -8,10 +8,14 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     private var plugin: MediaSessionPlugin!
     private var receivedActions: [[String: Any]] = []
 
+    private var targetSpy: MediaSessionPlugin.TestingRemoteCommandTargetSpy!
+
     override func setUp() {
         super.setUp()
         receivedActions = []
         plugin = MediaSessionPlugin()
+        targetSpy = MediaSessionPlugin.TestingRemoteCommandTargetSpy()
+        plugin.testingRemoteCommandTargetSpy = targetSpy
         plugin.eventListeners = NSMutableDictionary()
         addActionHandlerListener()
     }
@@ -34,9 +38,13 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         let afterFirstRegistration = receivedActions.count
+        let addsAfterFirst = targetSpy.addedTargets.count
 
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+        XCTAssertEqual(targetSpy.removedTargets.count, 1)
+        XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
+        XCTAssertEqual(targetSpy.addedTargets.count, addsAfterFirst + 1)
         plugin.testingInvokeRemoteCommand("play")
 
         XCTAssertEqual(afterFirstRegistration, 0)
@@ -47,8 +55,11 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     func testRemovedHandlerDoesNotFire() {
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+        XCTAssertEqual(targetSpy.addedTargets.count, 1)
         removeActionHandler(action: "play")
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
+        XCTAssertEqual(targetSpy.removedTargets.count, 1)
+        XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
 
         plugin.testingInvokeRemoteCommand("play")
 

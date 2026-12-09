@@ -68,7 +68,10 @@ public class MediaSessionPr69ProofTest {
             waitForOutcome(scenario, "PR69:handler:success", 30_000);
             takeScreenshot(scenario, "04-handler-success.png");
 
-            runJs(scenario, "window.__capgoPr69.prepareMetadataClearProof()");
+            runJs(scenario, "window.__capgoPr69.populateMetadataProof()");
+            waitForOutcome(scenario, "PR69:metadata:populated", 30_000);
+            assertMetadataPopulated(scenario);
+            runJs(scenario, "window.__capgoPr69.clearMetadataProof()");
             waitForOutcome(scenario, "PR69:metadata:prepared", 30_000);
             assertMetadataCleared(scenario);
             takeScreenshot(scenario, "05-metadata-cleared.png");
@@ -161,6 +164,26 @@ public class MediaSessionPr69ProofTest {
         );
         assertTrue(latch.await(10, TimeUnit.SECONDS));
         Thread.sleep(750);
+    }
+
+    private void assertMetadataPopulated(ActivityScenario<MainActivity> scenario) throws Exception {
+        AtomicReference<MediaMetadataState> metadata = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        scenario.onActivity(
+            activity -> {
+                MediaSessionPlugin plugin = getMediaSessionPlugin(activity.getBridge());
+                assertNotNull(plugin);
+                metadata.set(readMetadataState(plugin));
+                latch.countDown();
+            }
+        );
+        assertTrue(latch.await(10, TimeUnit.SECONDS));
+        MediaMetadataState state = metadata.get();
+        assertNotNull(state);
+        assertEquals("PR69 Metadata", state.getTitle());
+        assertEquals("Clear Test", state.getArtist());
+        assertEquals("Before", state.getAlbum());
+        assertNotNull(state.getArtwork());
     }
 
     private void assertMetadataCleared(ActivityScenario<MainActivity> scenario) throws Exception {

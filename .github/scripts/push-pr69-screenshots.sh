@@ -17,7 +17,16 @@ cd "$repo_root"
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-rm -rf "$worktree_dir"
+cleanup_worktree() {
+  if [ -d "$worktree_dir" ] || git worktree list --porcelain | grep -Fq "worktree ${worktree_dir}"; then
+    git worktree remove --force "$worktree_dir" 2>/dev/null || true
+  fi
+  git worktree prune 2>/dev/null || true
+}
+
+trap cleanup_worktree EXIT
+
+cleanup_worktree
 
 if git ls-remote --heads origin "$branch" | grep -q "$branch"; then
   git fetch origin "$branch"
@@ -39,7 +48,11 @@ cp "${source_dir}"/*.png "$worktree_dir/pr-69/${short_sha}/"
 (
   cd "$worktree_dir"
   git add "pr-69/${short_sha}"
-  git commit -m "PR69 emulator screenshots at ${short_sha}"
+  if git diff --cached --quiet; then
+    echo "Screenshot PNGs unchanged for ${short_sha}; skipping commit"
+  else
+    git commit -m "PR69 emulator screenshots at ${short_sha}"
+  fi
 )
 
 push_err_file="$(mktemp)"

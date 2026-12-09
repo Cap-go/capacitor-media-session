@@ -57,6 +57,10 @@ const readPr69State = (key) => {
 
 const awaitNativeMediaSession = () => MediaSession.getPluginVersion();
 
+/** 1x1 PNG for deterministic native artwork in PR69 proof (no network). */
+const PR69_DETERMINISTIC_ARTWORK_SRC =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
 const clearPr69ProofState = () => {
   writePr69State('phase', 'idle');
   writePr69State('handler-first-count', '0');
@@ -139,13 +143,13 @@ const runPr69FinalizeHandlerProof = async () => {
   setE2eOutcome('PR69:handler:success');
 };
 
-const runPr69PrepareMetadataClearProof = async () => {
+const runPr69PopulateMetadataProof = async () => {
   writePr69State('metadata-cleared', '0');
   writePr69State('metadata-phase', 'running');
   setE2eOutcome('PR69:metadata:running');
   try {
     if (metadataArtworkInput) {
-      metadataArtworkInput.value = 'https://placehold.co/256x256/2b6cb0/ffffff?text=PR69';
+      metadataArtworkInput.value = PR69_DETERMINISTIC_ARTWORK_SRC;
     }
     const titleInput = document.getElementById('metadataTitle');
     const artistInput = document.getElementById('metadataArtist');
@@ -163,10 +167,26 @@ const runPr69PrepareMetadataClearProof = async () => {
       title: 'PR69 Metadata',
       artist: 'Clear Test',
       album: 'Before',
-      artwork: [{ src: metadataArtworkInput?.value ?? 'https://placehold.co/256x256' }],
+      artwork: [{ src: PR69_DETERMINISTIC_ARTWORK_SRC }],
     });
+    await awaitNativeMediaSession();
     syncArtworkPreview();
+    writePr69State('metadata-phase', 'populated');
+    setE2eOutcome('PR69:metadata:populated');
+  } catch (error) {
+    handleError(error);
+    const message = error instanceof Error ? error.message : String(error);
+    setE2eOutcome(`PR69:metadata:error:${message}`);
+  }
+};
+
+const runPr69ClearMetadataProof = async () => {
+  const titleInput = document.getElementById('metadataTitle');
+  const artistInput = document.getElementById('metadataArtist');
+  const albumInput = document.getElementById('metadataAlbum');
+  try {
     await MediaSession.setMetadata({});
+    await awaitNativeMediaSession();
     if (titleInput instanceof HTMLInputElement) {
       titleInput.value = '';
     }
@@ -190,7 +210,8 @@ globalThis.__capgoPr69 = {
   prepareHandlerProof: () => runPr69PrepareHandlerProof(),
   verifyHandlerAfterPlay: () => runPr69VerifyHandlerAfterPlay(),
   finalizeHandlerProof: () => runPr69FinalizeHandlerProof(),
-  prepareMetadataClearProof: () => runPr69PrepareMetadataClearProof(),
+  populateMetadataProof: () => runPr69PopulateMetadataProof(),
+  clearMetadataProof: () => runPr69ClearMetadataProof(),
 };
 
 const updateOrphanRunMarker = (runId) => {

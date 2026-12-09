@@ -115,10 +115,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Check out
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -150,8 +152,22 @@ jobs:
         with:
           name: android-emulator-pr69
           path: build/android-emulator-proof/**
+  android_push_pr69_screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: android_proof_emulator
+    if: success() && needs.android_proof_emulator.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - name: Download Android emulator proof artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android-emulator-pr69
+          path: build/android-emulator-proof
       - name: Push PR69 screenshots branch
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           SHORT_SHA: ${{ github.sha }}
         run: |

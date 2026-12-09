@@ -1,8 +1,11 @@
 package com.capgo.mediasession;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
+import android.graphics.Bitmap;
+import android.graphics.Color;
 import com.getcapacitor.JSObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -19,10 +22,16 @@ public class MediaMetadataStateTest {
         JSObject first = new JSObject();
         first.put("title", "Episode 1");
         first.put("artist", "Podcast");
+        first.put("album", "Season One");
         state.replaceFromCall(first);
+        Bitmap artwork = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+        artwork.eraseColor(Color.RED);
+        state.setArtwork(artwork);
 
         assertEquals("Episode 1", state.getTitle());
         assertEquals("Podcast", state.getArtist());
+        assertEquals("Season One", state.getAlbum());
+        assertNotNull(state.getArtwork());
 
         state.replaceFromCall(new JSObject());
 
