@@ -1,3 +1,4 @@
+import AVFoundation
 import Capacitor
 import Foundation
 import MediaPlayer
@@ -17,39 +18,54 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private var nowPlayingInfo: [String: Any] = [:]
-    private var registeredCommands: Set<String> = []
+    private var actionTargetTokens: [String: Any] = [:]
+    private var registeredActionEmitters: [String: () -> Void] = [:]
+    private var metadataRequestGeneration: UInt64 = 0
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).
     @objc func setMetadata(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            var info: [String: Any] = [:]
+            self.metadataRequestGeneration &+= 1
+            let requestGeneration = self.metadataRequestGeneration
+            let title = call.getString("title")
+            let artist = call.getString("artist")
+            let album = call.getString("album")
 
-            if let title = call.getString("title") {
-                info[MPMediaItemPropertyTitle] = title
-            }
-            if let artist = call.getString("artist") {
-                info[MPMediaItemPropertyArtist] = artist
-            }
-            if let album = call.getString("album") {
-                info[MPMediaItemPropertyAlbumTitle] = album
-            }
-
-            // Handle artwork
             if let artworkArray = call.getArray("artwork"),
                artworkArray.count > 0,
                let firstArtwork = artworkArray[0] as? [String: Any],
                let src = firstArtwork["src"] as? String {
                 self.loadArtwork(from: src) { image in
-                    if let image = image {
-                        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    DispatchQueue.main.async {
+                        guard requestGeneration == self.metadataRequestGeneration else {
+                            call.resolve()
+                            return
+                        }
+                        let artwork = image.map { loadedImage in
+                            MPMediaItemArtwork(boundsSize: loadedImage.size) { _ in loadedImage }
+                        }
+                        self.nowPlayingInfo = NowPlayingInfoMutator.replacingMetadata(
+                            in: self.nowPlayingInfo,
+                            title: title,
+                            artist: artist,
+                            album: album,
+                            artwork: artwork
+                        )
+                        self.publishNowPlayingInfo()
+                        call.resolve()
                     }
-                    self.updateNowPlayingInfo(info)
-                    call.resolve()
                 }
                 return
             }
 
-            self.updateNowPlayingInfo(info)
+            self.nowPlayingInfo = NowPlayingInfoMutator.replacingMetadata(
+                in: self.nowPlayingInfo,
+                title: title,
+                artist: artist,
+                album: album,
+                artwork: nil
+            )
+            self.publishNowPlayingInfo()
             call.resolve()
         }
     }
@@ -62,21 +78,25 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         DispatchQueue.main.async {
-            var info = self.nowPlayingInfo
+            var playbackUpdates: [String: Any] = [:]
 
             switch stateString {
             case "playing":
-                info[MPNowPlayingInfoPropertyPlaybackRate] = 1.0
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 1.0
+                self.configureAudioSessionForNowPlaying()
             case "paused":
-                info[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
             default:
-                info[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
             }
 
-            // Keep a default rate so lockscreen scrub remains interactive even while paused.
-            info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+            playbackUpdates[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
 
-            self.updateNowPlayingInfo(info)
+            self.nowPlayingInfo = NowPlayingInfoMutator.mergingPlaybackFields(
+                into: self.nowPlayingInfo,
+                updates: playbackUpdates
+            )
+            self.publishNowPlayingInfo()
             call.resolve()
         }
     }
@@ -88,64 +108,91 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
+        let enabled = call.getBool("enabled", true)
+
         DispatchQueue.main.async {
             let commandCenter = MPRemoteCommandCenter.shared()
 
             switch action {
             case "play":
-                commandCenter.playCommand.isEnabled = true
-                commandCenter.playCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "play"])
-                    return .success
-                }
-            case "pause":
-                commandCenter.pauseCommand.isEnabled = true
-                commandCenter.pauseCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "pause"])
-                    return .success
-                }
-            case "nexttrack":
-                commandCenter.nextTrackCommand.isEnabled = true
-                commandCenter.nextTrackCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
-                    return .success
-                }
-            case "previoustrack":
-                commandCenter.previousTrackCommand.isEnabled = true
-                commandCenter.previousTrackCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
-                    return .success
-                }
-            case "seekforward":
-                commandCenter.skipForwardCommand.isEnabled = true
-                commandCenter.skipForwardCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
-                    return .success
-                }
-            case "seekbackward":
-                commandCenter.skipBackwardCommand.isEnabled = true
-                commandCenter.skipBackwardCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
-                    return .success
-                }
-            case "stop":
-                commandCenter.stopCommand.isEnabled = true
-                commandCenter.stopCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "stop"])
-                    return .success
-                }
-            case "seekto":
-                commandCenter.changePlaybackPositionCommand.isEnabled = true
-                commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
-                    guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
-                        return .commandFailed
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.playCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "play"])
                     }
-                    self?.notifyListeners("actionHandler", data: [
-                        "action": "seekto",
-                        "seekTime": positionEvent.positionTime
-                    ])
-                    return .success
-                }
+                )
+            case "pause":
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.pauseCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "pause"])
+                    }
+                )
+            case "nexttrack":
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.nextTrackCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
+                    }
+                )
+            case "previoustrack":
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.previousTrackCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
+                    }
+                )
+            case "seekforward":
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.skipForwardCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
+                    }
+                )
+            case "seekbackward":
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.skipBackwardCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
+                    }
+                )
+            case "stop":
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.stopCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "stop"])
+                    }
+                )
+            case "seekto":
+                self.configureActionHandler(
+                    action: action,
+                    enabled: enabled,
+                    command: commandCenter.changePlaybackPositionCommand,
+                    handler: { [weak self] event in
+                        guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                            return .commandFailed
+                        }
+                        self?.notifyListeners("actionHandler", data: [
+                            "action": "seekto",
+                            "seekTime": positionEvent.positionTime
+                        ])
+                        return .success
+                    }
+                )
             default:
                 call.reject("Unsupported action: \(action)")
                 return
@@ -158,22 +205,29 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Updates playback position state (duration, position, playbackRate).
     @objc func setPositionState(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            var info = self.nowPlayingInfo
+            var playbackUpdates: [String: Any] = [:]
 
             if let duration = call.getDouble("duration") {
-                info[MPMediaItemPropertyPlaybackDuration] = max(0, duration)
+                playbackUpdates[MPMediaItemPropertyPlaybackDuration] = max(0, duration)
             }
             if let position = call.getDouble("position") {
-                let duration = (info[MPMediaItemPropertyPlaybackDuration] as? Double) ?? call.getDouble("duration") ?? 0
+                let duration = (playbackUpdates[MPMediaItemPropertyPlaybackDuration] as? Double)
+                    ?? (self.nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] as? Double)
+                    ?? call.getDouble("duration")
+                    ?? 0
                 let clampedPosition = max(0, min(position, max(0, duration)))
-                info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clampedPosition
+                playbackUpdates[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clampedPosition
             }
             if let playbackRate = call.getDouble("playbackRate") {
-                info[MPNowPlayingInfoPropertyPlaybackRate] = playbackRate
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = playbackRate
             }
-            info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+            playbackUpdates[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
 
-            self.updateNowPlayingInfo(info)
+            self.nowPlayingInfo = NowPlayingInfoMutator.mergingPlaybackFields(
+                into: self.nowPlayingInfo,
+                updates: playbackUpdates
+            )
+            self.publishNowPlayingInfo()
             call.resolve()
         }
     }
@@ -185,6 +239,64 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getDiagnosticState(_ call: CAPPluginCall) {
         call.resolve(["orphanMediaButtonGuardCount": 0])
+    }
+
+    private func configureActionHandler(
+        action: String,
+        enabled: Bool,
+        command: MPRemoteCommand,
+        handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
+    ) {
+        removeActionTarget(for: action, command: command)
+        guard enabled else {
+            command.isEnabled = false
+            registeredActionEmitters.removeValue(forKey: action)
+            return
+        }
+        registeredActionEmitters.removeValue(forKey: action)
+        let token = command.addTarget(handler: handler)
+        actionTargetTokens[action] = token
+        command.isEnabled = true
+    }
+
+    private func configureActionHandler(
+        action: String,
+        enabled: Bool,
+        command: MPRemoteCommand,
+        emit: @escaping () -> Void
+    ) {
+        removeActionTarget(for: action, command: command)
+        guard enabled else {
+            command.isEnabled = false
+            registeredActionEmitters.removeValue(forKey: action)
+            return
+        }
+        registeredActionEmitters[action] = emit
+        let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { _ in
+            emit()
+            return .success
+        }
+        let token = command.addTarget(handler: handler)
+        actionTargetTokens[action] = token
+        command.isEnabled = true
+    }
+
+    private func removeActionTarget(for action: String, command: MPRemoteCommand) {
+        if let token = actionTargetTokens.removeValue(forKey: action) {
+            command.removeTarget(token)
+        }
+        registeredActionEmitters.removeValue(forKey: action)
+    }
+
+    /// Invokes the native remote-command path registered for an action (used by XCTest).
+    internal func testingInvokeRemoteCommand(_ action: String) {
+        registeredActionEmitters[action]?()
+    }
+
+    private func configureAudioSessionForNowPlaying() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
     }
 
     private func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {
@@ -215,8 +327,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }.resume()
     }
 
-    private func updateNowPlayingInfo(_ info: [String: Any]) {
-        nowPlayingInfo.merge(info) { _, new in new }
+    private func publishNowPlayingInfo() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
     }
 }

@@ -112,6 +112,7 @@ setMetadata(options: MetadataOptions) => Promise<void>
 ```
 
 Sets metadata of the currently playing media.
+Replaces title, artist, album and artwork on each call. Omitted fields are cleared.
 
 | Param         | Type                                                        |
 | ------------- | ----------------------------------------------------------- |
@@ -142,6 +143,7 @@ setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null) =
 ```
 
 Registers a handler for a media session action.
+Replaces any prior handler for the same action. Pass null to remove it.
 
 | Param         | Type                                                                  |
 | ------------- | --------------------------------------------------------------------- |

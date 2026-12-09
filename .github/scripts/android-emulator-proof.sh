@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+artifacts_dir="$repo_root/build/android-emulator-proof"
+screenshots_dir="$artifacts_dir/pr69-screenshots"
+
+rm -rf "$artifacts_dir"
+mkdir -p "$screenshots_dir"
+
+cd "$repo_root"
+bun i
+bun run build
+
+cd "$repo_root/example-app"
+bun install --frozen-lockfile
+bun run build
+bunx cap sync android
+
+cd android
+adb wait-for-device
+adb shell pm grant app.capgo.media.session android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null || true
+./gradlew :app:connectedDebugAndroidTest
+
+adb pull "/sdcard/Download/pr69-screenshots/." "$screenshots_dir/" || true
+if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
+  adb exec-out run-as app.capgo.media.session tar -C files -c pr69-screenshots 2>/dev/null \
+    | tar -x -C "$screenshots_dir" --strip-components=1 || true
+fi
+adb logcat -d >"$screenshots_dir/logcat-pr69.txt"
+
+if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
+  echo "No PR69 screenshots were captured on the emulator."
+  exit 1
+fi
