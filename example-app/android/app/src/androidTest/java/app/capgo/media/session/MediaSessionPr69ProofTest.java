@@ -49,12 +49,18 @@ public class MediaSessionPr69ProofTest {
     @After
     public void exportPr69ScreenshotsForCi() throws Exception {
         mirrorExternalScreenshotsToInternal();
-        device.executeShellCommand(
-            "mkdir -p " +
-                PR69_EXPORT_DIR +
-                " && run-as app.capgo.media.session tar -c -C files pr69-screenshots | tar -x -C " +
-                PR69_EXPORT_DIR
-        );
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File internalDir = internalScreenshotDir(context);
+        File[] screenshots = internalDir.listFiles((dir, name) -> name.endsWith(".png"));
+        if (screenshots == null || screenshots.length == 0) {
+            return;
+        }
+        device.executeShellCommand("mkdir -p " + PR69_EXPORT_DIR);
+        for (File screenshot : screenshots) {
+            String internalPath = "files/pr69-screenshots/" + screenshot.getName();
+            String exportPath = PR69_EXPORT_DIR + "/" + screenshot.getName();
+            device.executeShellCommand("run-as app.capgo.media.session cat " + internalPath + " > " + exportPath);
+        }
     }
 
     @Test
