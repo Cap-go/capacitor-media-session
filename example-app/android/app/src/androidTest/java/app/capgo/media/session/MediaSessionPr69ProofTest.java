@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +23,7 @@ import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -37,43 +39,15 @@ public class MediaSessionPr69ProofTest {
         device.wakeUp();
     }
 
-<<<<<<< HEAD
     @After
-    public void exportPr69ScreenshotsForCi() throws Exception {
-        mirrorExternalScreenshotsToInternal();
+    public void assertPr69ScreenshotsCaptured() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        File internalDir = internalScreenshotDir(context);
-        File[] screenshots = internalDir.listFiles((dir, name) -> name.endsWith(".png"));
+        File[] screenshots = screenshotDir(context).listFiles((dir, name) -> name.endsWith(".png"));
         if (screenshots == null || screenshots.length == 0) {
-            File externalDir = screenshotDir();
-            fail("PR69 proof did not capture screenshots in " + externalDir.getAbsolutePath());
-        }
-
-        device.executeShellCommand("mkdir -p " + PR69_EXPORT_DIR);
-        for (File screenshot : screenshots) {
-            copyFile(screenshot, new File(PR69_EXPORT_DIR, screenshot.getName()));
-        }
-        String exportedListing = device.executeShellCommand("ls -l " + PR69_EXPORT_DIR);
-        if (!exportedListing.contains(".png")) {
-            fail("PR69 screenshot export did not produce PNG files: " + exportedListing);
+            fail("PR69 proof did not capture screenshots in " + screenshotDir(context).getAbsolutePath());
         }
     }
 
-    private void copyFile(File source, File destination) throws IOException {
-        try (
-            InputStream input = new FileInputStream(source);
-            OutputStream output = new FileOutputStream(destination)
-        ) {
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                output.write(buffer, 0, read);
-            }
-        }
-    }
-
-=======
->>>>>>> 8aee5bd (fix(ci): save PR69 screenshots in app files dir Refs #68)
     @Test
     public void handlerReplaceRemoveAndMetadataClearProof() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {

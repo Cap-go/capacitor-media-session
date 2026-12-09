@@ -79,9 +79,11 @@ if [ "$push_ok" -ne 1 ]; then
   exit 1
 fi
 
+screenshots_sha="$(cd "$worktree_dir" && git rev-parse HEAD)"
+
 for png in "$worktree_dir/pr-69/${short_sha}"/*.png; do
   name="$(basename "$png")"
-  url="https://raw.githubusercontent.com/Cap-go/capacitor-media-session/${branch}/pr-69/${short_sha}/${name}"
+  url="https://raw.githubusercontent.com/Cap-go/capacitor-media-session/${screenshots_sha}/pr-69/${short_sha}/${name}"
   status="$(curl -s -o /dev/null -w '%{http_code}' "$url")"
   echo "${url} ${status}"
   if [ "$status" != "200" ]; then

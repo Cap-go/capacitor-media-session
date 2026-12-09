@@ -19,24 +19,23 @@ bunx cap sync android
 
 cd android
 adb wait-for-device
-gradle_status=0
-./gradlew :app:connectedDebugAndroidTest || gradle_status=$?
 
-pr69_export_screenshots="/sdcard/pr69-screenshots-export"
-pr69_external_screenshots="/storage/emulated/0/Android/data/app.capgo.media.session/files/pr69-screenshots"
+assemble_status=0
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest || assemble_status=$?
+
+instrument_status=0
+if [ "$assemble_status" -eq 0 ]; then
+  adb install -r -d app/build/outputs/apk/debug/app-debug.apk
+  adb install -r -d app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  adb shell am instrument -w \
+    -e class app.capgo.media.session.MediaSessionPr69ProofTest \
+    app.capgo.media.session.test/androidx.test.runner.AndroidJUnitRunner || instrument_status=$?
+fi
 
 collect_pr69_device_artifacts() {
   if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
     adb exec-out run-as app.capgo.media.session tar -C files -c pr69-screenshots 2>/dev/null \
       | tar -x -C "$screenshots_dir" --strip-components=1 || true
-  fi
-  if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
-    adb pull "${pr69_export_screenshots}/." "$screenshots_dir/" || true
-  fi
-  if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
-    adb root >/dev/null 2>&1 || true
-    adb wait-for-device
-    adb pull "${pr69_external_screenshots}/." "$screenshots_dir/" || true
   fi
   adb logcat -d >"$screenshots_dir/logcat-pr69.txt"
   adb shell dumpsys activity activities >"$screenshots_dir/dumpsys-activities.txt" 2>/dev/null || true
@@ -44,9 +43,14 @@ collect_pr69_device_artifacts() {
 
 collect_pr69_device_artifacts
 
-if [ "$gradle_status" -ne 0 ]; then
-  echo "connectedDebugAndroidTest failed with exit code ${gradle_status}"
-  exit "$gradle_status"
+if [ "$assemble_status" -ne 0 ]; then
+  echo "assembleDebug/assembleDebugAndroidTest failed with exit code ${assemble_status}"
+  exit "$assemble_status"
+fi
+
+if [ "$instrument_status" -ne 0 ]; then
+  echo "MediaSessionPr69ProofTest instrumentation failed with exit code ${instrument_status}"
+  exit "$instrument_status"
 fi
 
 if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
