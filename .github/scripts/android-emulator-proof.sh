@@ -9,6 +9,7 @@ rm -rf "$artifacts_dir"
 mkdir -p "$screenshots_dir"
 
 cd "$repo_root"
+bun i
 bun run build
 
 cd "$repo_root/example-app"
