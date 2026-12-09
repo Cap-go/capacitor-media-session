@@ -4,8 +4,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
-
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,16 +18,10 @@ import com.capgo.mediasession.MediaSessionPlugin;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.PluginHandle;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -39,14 +31,13 @@ public class MediaSessionPr69ProofTest {
 
     private UiDevice device;
 
-    private static final String PR69_EXPORT_DIR = "/sdcard/pr69-screenshots-export";
-
     @Before
     public void setUp() throws Exception {
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         device.wakeUp();
     }
 
+<<<<<<< HEAD
     @After
     public void exportPr69ScreenshotsForCi() throws Exception {
         mirrorExternalScreenshotsToInternal();
@@ -81,6 +72,8 @@ public class MediaSessionPr69ProofTest {
         }
     }
 
+=======
+>>>>>>> 8aee5bd (fix(ci): save PR69 screenshots in app files dir Refs #68)
     @Test
     public void handlerReplaceRemoveAndMetadataClearProof() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -108,45 +101,13 @@ public class MediaSessionPr69ProofTest {
         }
     }
 
-    private File screenshotDir() {
-        return new File(
-            InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null),
-            "pr69-screenshots"
-        );
-    }
-
-    private File internalScreenshotDir(Context context) {
+    private File screenshotDir(Context context) {
         return new File(context.getFilesDir(), "pr69-screenshots");
     }
 
-    private void mirrorExternalScreenshotsToInternal() throws IOException {
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        File externalDir = screenshotDir();
-        if (!externalDir.isDirectory()) {
-            return;
-        }
-        File[] screenshots = externalDir.listFiles((dir, name) -> name.endsWith(".png"));
-        if (screenshots == null || screenshots.length == 0) {
-            return;
-        }
-        File internalDir = internalScreenshotDir(context);
-        internalDir.mkdirs();
-        for (File screenshot : screenshots) {
-            try (
-                InputStream input = new FileInputStream(screenshot);
-                OutputStream output = new FileOutputStream(new File(internalDir, screenshot.getName()))
-            ) {
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = input.read(buffer)) != -1) {
-                    output.write(buffer, 0, read);
-                }
-            }
-        }
-    }
-
     private void takeScreenshot(ActivityScenario<MainActivity> scenario, String fileName) throws Exception {
-        File appDir = screenshotDir();
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File appDir = screenshotDir(context);
         appDir.mkdirs();
         File appTarget = new File(appDir, fileName);
         if (!device.takeScreenshot(appTarget)) {
