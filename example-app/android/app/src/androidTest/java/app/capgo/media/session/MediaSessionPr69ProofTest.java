@@ -18,6 +18,11 @@ import com.capgo.mediasession.MediaSessionPlugin;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.PluginHandle;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -71,6 +76,13 @@ public class MediaSessionPr69ProofTest {
         );
     }
 
+    private File internalScreenshotDir() {
+        return new File(
+            InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir(),
+            "pr69-screenshots"
+        );
+    }
+
     private void takeScreenshot(ActivityScenario<MainActivity> scenario, String fileName) throws Exception {
         File appDir = screenshotDir();
         appDir.mkdirs();
@@ -78,7 +90,21 @@ public class MediaSessionPr69ProofTest {
         if (!device.takeScreenshot(appTarget)) {
             throw new AssertionError("Failed to capture screenshot " + fileName);
         }
+        copyScreenshotForCiPull(appTarget);
         Thread.sleep(250);
+    }
+
+    private void copyScreenshotForCiPull(File source) throws IOException {
+        File internalDir = internalScreenshotDir();
+        internalDir.mkdirs();
+        File dest = new File(internalDir, source.getName());
+        try (InputStream input = new FileInputStream(source); OutputStream output = new FileOutputStream(dest)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+        }
     }
 
     private void waitForHarnessReady(ActivityScenario<MainActivity> scenario) throws Exception {
