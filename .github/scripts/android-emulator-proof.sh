@@ -23,11 +23,12 @@ adb shell pm grant app.capgo.media.session android.permission.WRITE_EXTERNAL_STO
 gradle_status=0
 ./gradlew :app:connectedDebugAndroidTest || gradle_status=$?
 
+pr69_external_screenshots="/sdcard/Android/data/app.capgo.media.session/files/pr69-screenshots"
+
 collect_pr69_device_artifacts() {
-  adb pull "/sdcard/Download/pr69-screenshots/." "$screenshots_dir/" || true
+  adb pull "${pr69_external_screenshots}/." "$screenshots_dir/" || true
   if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
-    adb exec-out run-as app.capgo.media.session tar -C files -c pr69-screenshots 2>/dev/null \
-      | tar -x -C "$screenshots_dir" --strip-components=1 || true
+    adb pull "/sdcard/Download/pr69-screenshots/." "$screenshots_dir/" || true
   fi
   adb logcat -d >"$screenshots_dir/logcat-pr69.txt"
   adb shell dumpsys activity activities >"$screenshots_dir/dumpsys-activities.txt" 2>/dev/null || true

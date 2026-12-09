@@ -11,6 +11,7 @@ source_dir="$2"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 worktree_dir="${RUNNER_TEMP:-/tmp}/screenshots-pr-69-worktree"
 branch="screenshots/pr-69"
+max_push_attempts=5
 
 cd "$repo_root"
 git config user.name "github-actions[bot]"
@@ -39,8 +40,44 @@ cp "${source_dir}"/*.png "$worktree_dir/pr-69/${short_sha}/"
   cd "$worktree_dir"
   git add "pr-69/${short_sha}"
   git commit -m "PR69 emulator screenshots at ${short_sha}"
-  git push origin "HEAD:refs/heads/${branch}"
 )
+
+push_err_file="$(mktemp)"
+push_ok=0
+for attempt in $(seq 1 "$max_push_attempts"); do
+  if (
+    cd "$worktree_dir"
+    git push origin "HEAD:refs/heads/${branch}"
+  ) 2>"$push_err_file"; then
+    push_ok=1
+    break
+  fi
+
+  if grep -qiE 'non-fast-forward|rejected|fetch first' "$push_err_file"; then
+    (
+      cd "$worktree_dir"
+      git fetch origin "$branch"
+      git rebase "origin/$branch"
+    )
+    if [ "$attempt" -eq "$max_push_attempts" ]; then
+      cat "$push_err_file" >&2
+      rm -f "$push_err_file"
+      echo "Screenshot branch push failed after ${max_push_attempts} attempts"
+      exit 1
+    fi
+    continue
+  fi
+
+  cat "$push_err_file" >&2
+  rm -f "$push_err_file"
+  exit 1
+done
+rm -f "$push_err_file"
+
+if [ "$push_ok" -ne 1 ]; then
+  echo "Screenshot branch push failed"
+  exit 1
+fi
 
 for png in "$worktree_dir/pr-69/${short_sha}"/*.png; do
   name="$(basename "$png")"

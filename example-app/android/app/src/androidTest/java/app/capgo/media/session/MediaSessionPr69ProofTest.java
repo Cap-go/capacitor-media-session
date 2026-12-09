@@ -5,8 +5,6 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import android.graphics.Bitmap;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.ValueCallback;
@@ -20,7 +18,6 @@ import com.capgo.mediasession.MediaSessionPlugin;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.PluginHandle;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -80,15 +77,6 @@ public class MediaSessionPr69ProofTest {
         File appTarget = new File(appDir, fileName);
         if (!device.takeScreenshot(appTarget)) {
             throw new AssertionError("Failed to capture screenshot " + fileName);
-        }
-        File downloadDir = new File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "pr69-screenshots"
-        );
-        downloadDir.mkdirs();
-        File downloadTarget = new File(downloadDir, fileName);
-        if (!device.takeScreenshot(downloadTarget)) {
-            throw new AssertionError("Failed to capture download screenshot " + fileName);
         }
         Thread.sleep(250);
     }
