@@ -59,7 +59,9 @@ public class MediaSessionPr69ProofTest {
         for (File screenshot : screenshots) {
             String internalPath = "files/pr69-screenshots/" + screenshot.getName();
             String exportPath = PR69_EXPORT_DIR + "/" + screenshot.getName();
-            device.executeShellCommand("run-as app.capgo.media.session cat " + internalPath + " > " + exportPath);
+            device.executeShellCommand(
+                "sh -c \"run-as app.capgo.media.session cat " + internalPath + " > " + exportPath + "\""
+            );
         }
     }
 
