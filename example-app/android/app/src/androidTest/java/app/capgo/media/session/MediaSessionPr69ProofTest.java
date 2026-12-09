@@ -18,15 +18,11 @@ import com.capgo.mediasession.MediaSessionPlugin;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.PluginHandle;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,10 +32,23 @@ public class MediaSessionPr69ProofTest {
 
     private UiDevice device;
 
+    private static final String PR69_EXPORT_DIR = "/sdcard/pr69-screenshots-export";
+
     @Before
     public void setUp() throws Exception {
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         device.wakeUp();
+    }
+
+    @After
+    public void exportPr69ScreenshotsForCi() throws Exception {
+        File externalDir = screenshotDir();
+        if (!externalDir.isDirectory()) {
+            return;
+        }
+        device.executeShellCommand(
+            "mkdir -p " + PR69_EXPORT_DIR + " && cp -r " + externalDir.getAbsolutePath() + "/. " + PR69_EXPORT_DIR + "/"
+        );
     }
 
     @Test
@@ -76,13 +85,6 @@ public class MediaSessionPr69ProofTest {
         );
     }
 
-    private File internalScreenshotDir() {
-        return new File(
-            InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir(),
-            "pr69-screenshots"
-        );
-    }
-
     private void takeScreenshot(ActivityScenario<MainActivity> scenario, String fileName) throws Exception {
         File appDir = screenshotDir();
         appDir.mkdirs();
@@ -90,21 +92,7 @@ public class MediaSessionPr69ProofTest {
         if (!device.takeScreenshot(appTarget)) {
             throw new AssertionError("Failed to capture screenshot " + fileName);
         }
-        copyScreenshotForCiPull(appTarget);
         Thread.sleep(250);
-    }
-
-    private void copyScreenshotForCiPull(File source) throws IOException {
-        File internalDir = internalScreenshotDir();
-        internalDir.mkdirs();
-        File dest = new File(internalDir, source.getName());
-        try (InputStream input = new FileInputStream(source); OutputStream output = new FileOutputStream(dest)) {
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                output.write(buffer, 0, read);
-            }
-        }
     }
 
     private void waitForHarnessReady(ActivityScenario<MainActivity> scenario) throws Exception {
