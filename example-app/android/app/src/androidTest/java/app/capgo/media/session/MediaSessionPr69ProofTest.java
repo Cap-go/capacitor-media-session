@@ -60,9 +60,7 @@ public class MediaSessionPr69ProofTest {
 
         device.executeShellCommand("mkdir -p " + PR69_EXPORT_DIR);
         for (File screenshot : screenshots) {
-            String internalPath = "files/pr69-screenshots/" + screenshot.getName();
-            String exportPath = PR69_EXPORT_DIR + "/" + screenshot.getName();
-            exportInternalFileWithShell(internalPath, exportPath);
+            copyFile(screenshot, new File(PR69_EXPORT_DIR, screenshot.getName()));
         }
         String exportedListing = device.executeShellCommand("ls -l " + PR69_EXPORT_DIR);
         if (!exportedListing.contains(".png")) {
@@ -70,10 +68,17 @@ public class MediaSessionPr69ProofTest {
         }
     }
 
-    private void exportInternalFileWithShell(String internalPath, String exportPath) throws IOException, InterruptedException {
-        Process process = Runtime.getRuntime()
-            .exec(new String[] { "sh", "-c", "run-as app.capgo.media.session cat " + internalPath + " > " + exportPath });
-        assertEquals("Failed to export " + exportPath, 0, process.waitFor());
+    private void copyFile(File source, File destination) throws IOException {
+        try (
+            InputStream input = new FileInputStream(source);
+            OutputStream output = new FileOutputStream(destination)
+        ) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+        }
     }
 
     @Test
