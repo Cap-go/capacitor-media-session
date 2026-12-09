@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.ValueCallback;
@@ -18,6 +19,10 @@ import com.capgo.mediasession.MediaSessionPlugin;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.PluginHandle;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -42,12 +47,12 @@ public class MediaSessionPr69ProofTest {
 
     @After
     public void exportPr69ScreenshotsForCi() throws Exception {
-        File externalDir = screenshotDir();
-        if (!externalDir.isDirectory()) {
-            return;
-        }
+        mirrorExternalScreenshotsToInternal();
         device.executeShellCommand(
-            "mkdir -p " + PR69_EXPORT_DIR + " && cp -r " + externalDir.getAbsolutePath() + "/. " + PR69_EXPORT_DIR + "/"
+            "mkdir -p " +
+                PR69_EXPORT_DIR +
+                " && run-as app.capgo.media.session tar -c -C files pr69-screenshots | tar -x -C " +
+                PR69_EXPORT_DIR
         );
     }
 
@@ -83,6 +88,36 @@ public class MediaSessionPr69ProofTest {
             InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null),
             "pr69-screenshots"
         );
+    }
+
+    private File internalScreenshotDir(Context context) {
+        return new File(context.getFilesDir(), "pr69-screenshots");
+    }
+
+    private void mirrorExternalScreenshotsToInternal() throws IOException {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File externalDir = screenshotDir();
+        if (!externalDir.isDirectory()) {
+            return;
+        }
+        File[] screenshots = externalDir.listFiles((dir, name) -> name.endsWith(".png"));
+        if (screenshots == null || screenshots.length == 0) {
+            return;
+        }
+        File internalDir = internalScreenshotDir(context);
+        internalDir.mkdirs();
+        for (File screenshot : screenshots) {
+            try (
+                InputStream input = new FileInputStream(screenshot);
+                OutputStream output = context.openFileOutput("pr69-screenshots/" + screenshot.getName(), Context.MODE_PRIVATE)
+            ) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                }
+            }
+        }
     }
 
     private void takeScreenshot(ActivityScenario<MainActivity> scenario, String fileName) throws Exception {
