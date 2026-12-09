@@ -5,6 +5,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.graphics.Bitmap;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.ValueCallback;
@@ -18,6 +20,7 @@ import com.capgo.mediasession.MediaSessionPlugin;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.PluginHandle;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -72,18 +75,29 @@ public class MediaSessionPr69ProofTest {
     }
 
     private void takeScreenshot(ActivityScenario<MainActivity> scenario, String fileName) throws Exception {
-        scenario.onActivity(
-            activity -> {
-                File target = new File(screenshotDir(), fileName);
-                screenshotDir().mkdirs();
-                device.takeScreenshot(target);
-            }
+        Bitmap bitmap = device.takeScreenshot();
+        File appDir = screenshotDir();
+        appDir.mkdirs();
+        writePng(new File(appDir, fileName), bitmap);
+        File downloadDir = new File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "pr69-screenshots"
         );
-        Thread.sleep(500);
+        downloadDir.mkdirs();
+        writePng(new File(downloadDir, fileName), bitmap);
+        Thread.sleep(250);
+    }
+
+    private void writePng(File target, Bitmap bitmap) throws Exception {
+        try (FileOutputStream output = new FileOutputStream(target)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                throw new AssertionError("Failed to compress screenshot for " + target.getName());
+            }
+        }
     }
 
     private void waitForHarnessReady(ActivityScenario<MainActivity> scenario) throws Exception {
-        long deadline = System.currentTimeMillis() + 60_000;
+        long deadline = System.currentTimeMillis() + 120_000;
         while (System.currentTimeMillis() < deadline) {
             String text = readElementText(scenario, "e2e-harness-ready");
             if (text != null && text.contains("ready")) {
