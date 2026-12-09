@@ -26,11 +26,14 @@ gradle_status=0
 pr69_external_screenshots="/storage/emulated/0/Android/data/app.capgo.media.session/files/pr69-screenshots"
 
 collect_pr69_device_artifacts() {
-  adb root >/dev/null 2>&1 || true
-  adb pull "${pr69_external_screenshots}/." "$screenshots_dir/" || true
   if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
     adb exec-out run-as app.capgo.media.session tar -C files -c pr69-screenshots 2>/dev/null \
       | tar -x -C "$screenshots_dir" --strip-components=1 || true
+  fi
+  if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
+    adb root >/dev/null 2>&1 || true
+    adb wait-for-device
+    adb pull "${pr69_external_screenshots}/." "$screenshots_dir/" || true
   fi
   adb logcat -d >"$screenshots_dir/logcat-pr69.txt"
   adb shell dumpsys activity activities >"$screenshots_dir/dumpsys-activities.txt" 2>/dev/null || true
