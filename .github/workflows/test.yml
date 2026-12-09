@@ -97,6 +97,7 @@ jobs:
       - name: Build
         id: build_code
         run: |
+          set -o pipefail
           mkdir -p build
           bun run verify:ios 2>&1 | tee build/ios-xctest.log
       - name: Upload iOS XCTest proof artifacts
