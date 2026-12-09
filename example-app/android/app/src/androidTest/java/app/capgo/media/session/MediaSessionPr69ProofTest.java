@@ -20,6 +20,7 @@ import com.getcapacitor.Bridge;
 import com.getcapacitor.PluginHandle;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -109,7 +110,7 @@ public class MediaSessionPr69ProofTest {
         for (File screenshot : screenshots) {
             try (
                 InputStream input = new FileInputStream(screenshot);
-                OutputStream output = context.openFileOutput("pr69-screenshots/" + screenshot.getName(), Context.MODE_PRIVATE)
+                OutputStream output = new FileOutputStream(new File(internalDir, screenshot.getName()))
             ) {
                 byte[] buffer = new byte[8192];
                 int read;
