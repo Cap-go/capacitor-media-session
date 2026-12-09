@@ -53,7 +53,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     }
 
     private func addActionHandlerListener() {
-        let listenerCall = CAPPluginCall(
+        let listenerCall = makePluginCall(
             callbackId: "action-handler-test-listener",
             methodName: "addListener",
             options: ["eventName": "actionHandler"],
@@ -72,47 +72,59 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
 
     private func registerActionHandler(action: String) {
         let settled = expectation(description: "register \(action)")
-        guard
-            let call = CAPPluginCall(
-                callbackId: "set-action-\(action)-\(UUID().uuidString)",
-                methodName: "setActionHandler",
-                options: ["action": action, "enabled": true],
-                success: { _, _ in
-                    settled.fulfill()
-                },
-                error: { _ in
-                    XCTFail("setActionHandler failed for \(action)")
-                    settled.fulfill()
-                }
-            )
-        else {
-            XCTFail("Failed to create setActionHandler call for \(action)")
-            return
-        }
+        let call = makePluginCall(
+            callbackId: "set-action-\(action)-\(UUID().uuidString)",
+            methodName: "setActionHandler",
+            options: ["action": action, "enabled": true],
+            success: { _, _ in
+                settled.fulfill()
+            },
+            error: { _ in
+                XCTFail("setActionHandler failed for \(action)")
+                settled.fulfill()
+            }
+        )
         plugin.setActionHandler(call)
         wait(for: [settled], timeout: 5)
     }
 
     private func removeActionHandler(action: String) {
         let settled = expectation(description: "remove \(action)")
-        guard
-            let call = CAPPluginCall(
-                callbackId: "remove-action-\(action)",
-                methodName: "setActionHandler",
-                options: ["action": action, "enabled": false],
-                success: { _, _ in
-                    settled.fulfill()
-                },
-                error: { _ in
-                    XCTFail("removeActionHandler failed for \(action)")
-                    settled.fulfill()
-                }
-            )
-        else {
-            XCTFail("Failed to create removeActionHandler call for \(action)")
-            return
-        }
+        let call = makePluginCall(
+            callbackId: "remove-action-\(action)",
+            methodName: "setActionHandler",
+            options: ["action": action, "enabled": false],
+            success: { _, _ in
+                settled.fulfill()
+            },
+            error: { _ in
+                XCTFail("removeActionHandler failed for \(action)")
+                settled.fulfill()
+            }
+        )
         plugin.setActionHandler(call)
         wait(for: [settled], timeout: 5)
+    }
+
+    private func makePluginCall(
+        callbackId: String,
+        methodName: String,
+        options: [String: Any],
+        success: @escaping CAPPluginCallSuccessHandler,
+        error: @escaping CAPPluginCallErrorHandler
+    ) -> CAPPluginCall {
+        guard
+            let call = CAPPluginCall(
+                callbackId: callbackId,
+                methodName: methodName,
+                options: options,
+                success: success,
+                error: error
+            )
+        else {
+            XCTFail("Failed to create CAPPluginCall for \(methodName)")
+            fatalError("CAPPluginCall init returned nil")
+        }
+        return call
     }
 }

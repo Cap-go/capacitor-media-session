@@ -32,7 +32,7 @@ public class MediaSessionPr69ProofTest {
     private UiDevice device;
 
     @Before
-    public void setUp() {
+    public void setUp() throws Exception {
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         device.wakeUp();
     }
