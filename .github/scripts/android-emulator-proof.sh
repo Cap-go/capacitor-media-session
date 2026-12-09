@@ -27,7 +27,11 @@ pr69_export_screenshots="/sdcard/pr69-screenshots-export"
 pr69_external_screenshots="/storage/emulated/0/Android/data/app.capgo.media.session/files/pr69-screenshots"
 
 collect_pr69_device_artifacts() {
-  adb pull "${pr69_export_screenshots}/." "$screenshots_dir/" || true
+  adb shell run-as app.capgo.media.session ls -la files/pr69-screenshots 2>/dev/null || true
+  adb pull "/sdcard/Download/pr69-screenshots/." "$screenshots_dir/" || true
+  if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
+    adb pull "${pr69_export_screenshots}/." "$screenshots_dir/" || true
+  fi
   if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
     adb exec-out run-as app.capgo.media.session tar -C files -c pr69-screenshots 2>/dev/null \
       | tar -x -C "$screenshots_dir" --strip-components=1 || true

@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import android.content.Context;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.ValueCallback;
@@ -50,28 +51,43 @@ public class MediaSessionPr69ProofTest {
     @After
     public void exportPr69ScreenshotsForCi() throws Exception {
         mirrorExternalScreenshotsToInternal();
-        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        File internalDir = internalScreenshotDir(context);
-        File[] screenshots = internalDir.listFiles((dir, name) -> name.endsWith(".png"));
+        File externalDir = screenshotDir();
+        File[] screenshots = externalDir.listFiles((dir, name) -> name.endsWith(".png"));
         if (screenshots == null || screenshots.length == 0) {
-            return;
+            Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+            File internalDir = internalScreenshotDir(context);
+            screenshots = internalDir.listFiles((dir, name) -> name.endsWith(".png"));
         }
+        if (screenshots == null || screenshots.length == 0) {
+            fail("PR69 proof did not capture screenshots in " + externalDir.getAbsolutePath());
+        }
+
+        File downloadsDir = new File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "pr69-screenshots"
+        );
+        downloadsDir.mkdirs();
         device.executeShellCommand("mkdir -p " + PR69_EXPORT_DIR);
         for (File screenshot : screenshots) {
-            String internalPath = "files/pr69-screenshots/" + screenshot.getName();
-            String exportPath = PR69_EXPORT_DIR + "/" + screenshot.getName();
-            exportInternalFileWithShell(internalPath, exportPath);
+            copyFile(screenshot, new File(downloadsDir, screenshot.getName()));
+            copyFile(screenshot, new File(PR69_EXPORT_DIR, screenshot.getName()));
         }
-        String exportedListing = device.executeShellCommand("ls -l " + PR69_EXPORT_DIR);
-        if (!exportedListing.contains(".png")) {
-            fail("PR69 screenshot export did not produce PNG files: " + exportedListing);
+        if (!downloadsDir.isDirectory() || downloadsDir.list((dir, name) -> name.endsWith(".png")) == null) {
+            fail("PR69 screenshot export to Downloads failed");
         }
     }
 
-    private void exportInternalFileWithShell(String internalPath, String exportPath) throws IOException, InterruptedException {
-        Process process = Runtime.getRuntime()
-            .exec(new String[] { "sh", "-c", "run-as app.capgo.media.session cat " + internalPath + " > " + exportPath });
-        assertEquals("Failed to export " + exportPath, 0, process.waitFor());
+    private void copyFile(File source, File destination) throws IOException {
+        try (
+            InputStream input = new FileInputStream(source);
+            OutputStream output = new FileOutputStream(destination)
+        ) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+        }
     }
 
     @Test
