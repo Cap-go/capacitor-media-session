@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import android.content.Context;
 import android.os.Handler;
@@ -59,10 +60,18 @@ public class MediaSessionPr69ProofTest {
         for (File screenshot : screenshots) {
             String internalPath = "files/pr69-screenshots/" + screenshot.getName();
             String exportPath = PR69_EXPORT_DIR + "/" + screenshot.getName();
-            device.executeShellCommand(
-                "sh -c \"run-as app.capgo.media.session cat " + internalPath + " > " + exportPath + "\""
-            );
+            exportInternalFileWithShell(internalPath, exportPath);
         }
+        String exportedListing = device.executeShellCommand("ls -l " + PR69_EXPORT_DIR);
+        if (!exportedListing.contains(".png")) {
+            fail("PR69 screenshot export did not produce PNG files: " + exportedListing);
+        }
+    }
+
+    private void exportInternalFileWithShell(String internalPath, String exportPath) throws IOException, InterruptedException {
+        Process process = Runtime.getRuntime()
+            .exec(new String[] { "sh", "-c", "run-as app.capgo.media.session cat " + internalPath + " > " + exportPath });
+        assertEquals("Failed to export " + exportPath, 0, process.waitFor());
     }
 
     @Test
