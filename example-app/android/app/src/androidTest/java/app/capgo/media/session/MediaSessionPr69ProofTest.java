@@ -75,25 +75,22 @@ public class MediaSessionPr69ProofTest {
     }
 
     private void takeScreenshot(ActivityScenario<MainActivity> scenario, String fileName) throws Exception {
-        Bitmap bitmap = device.takeScreenshot();
         File appDir = screenshotDir();
         appDir.mkdirs();
-        writePng(new File(appDir, fileName), bitmap);
+        File appTarget = new File(appDir, fileName);
+        if (!device.takeScreenshot(appTarget)) {
+            throw new AssertionError("Failed to capture screenshot " + fileName);
+        }
         File downloadDir = new File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "pr69-screenshots"
         );
         downloadDir.mkdirs();
-        writePng(new File(downloadDir, fileName), bitmap);
-        Thread.sleep(250);
-    }
-
-    private void writePng(File target, Bitmap bitmap) throws Exception {
-        try (FileOutputStream output = new FileOutputStream(target)) {
-            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                throw new AssertionError("Failed to compress screenshot for " + target.getName());
-            }
+        File downloadTarget = new File(downloadDir, fileName);
+        if (!device.takeScreenshot(downloadTarget)) {
+            throw new AssertionError("Failed to capture download screenshot " + fileName);
         }
+        Thread.sleep(250);
     }
 
     private void waitForHarnessReady(ActivityScenario<MainActivity> scenario) throws Exception {
