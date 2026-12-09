@@ -3,13 +3,10 @@ import MediaPlayer
 import XCTest
 @testable import MediaSessionPlugin
 
-private final class StubRemoteCommandEvent: MPRemoteCommandEvent {}
-
 @MainActor
 final class MediaSessionPluginActionHandlerTests: XCTestCase {
     private var plugin: MediaSessionPlugin!
     private var receivedActions: [[String: Any]] = []
-    private let stubEvent = StubRemoteCommandEvent()
 
     override func setUp() {
         super.setUp()
@@ -23,8 +20,8 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         registerActionHandler(action: "play")
         registerActionHandler(action: "pause")
 
-        plugin.testingInvokeRemoteCommand("play", event: stubEvent)
-        plugin.testingInvokeRemoteCommand("pause", event: stubEvent)
+        plugin.testingInvokeRemoteCommand("play")
+        plugin.testingInvokeRemoteCommand("pause")
 
         XCTAssertEqual(receivedActions.count, 2)
         XCTAssertEqual(receivedActions[0]["action"] as? String, "play")
@@ -36,7 +33,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         let afterFirstRegistration = receivedActions.count
 
         registerActionHandler(action: "play")
-        plugin.testingInvokeRemoteCommand("play", event: stubEvent)
+        plugin.testingInvokeRemoteCommand("play")
 
         XCTAssertEqual(afterFirstRegistration, 0)
         XCTAssertEqual(receivedActions.count, 1)
@@ -47,7 +44,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         registerActionHandler(action: "play")
         removeActionHandler(action: "play")
 
-        plugin.testingInvokeRemoteCommand("play", event: stubEvent)
+        plugin.testingInvokeRemoteCommand("play")
 
         XCTAssertTrue(receivedActions.isEmpty)
     }

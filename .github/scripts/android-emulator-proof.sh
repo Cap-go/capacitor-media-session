@@ -18,7 +18,7 @@ bun run build
 bunx cap sync android
 
 cd android
-./gradlew connectedDebugAndroidTest
+./gradlew :app:connectedDebugAndroidTest
 
 adb_root="$screenshots_dir"
 adb pull "/sdcard/Android/data/app.capgo.media.session/files/pr69-screenshots/." "$adb_root/" || true

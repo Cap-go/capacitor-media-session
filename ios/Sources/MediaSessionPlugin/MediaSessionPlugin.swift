@@ -19,7 +19,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var nowPlayingInfo: [String: Any] = [:]
     private var actionTargetTokens: [String: Any] = [:]
-    private var registeredRemoteHandlers: [String: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus] = [:]
+    private var registeredActionEmitters: [String: () -> Void] = [:]
     private var metadataRequestGeneration: UInt64 = 0
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).
@@ -118,80 +118,81 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.playCommand
-                ) { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "play"])
-                    return .success
-                }
+                    command: commandCenter.playCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "play"])
+                    }
+                )
             case "pause":
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.pauseCommand
-                ) { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "pause"])
-                    return .success
-                }
+                    command: commandCenter.pauseCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "pause"])
+                    }
+                )
             case "nexttrack":
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.nextTrackCommand
-                ) { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
-                    return .success
-                }
+                    command: commandCenter.nextTrackCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
+                    }
+                )
             case "previoustrack":
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.previousTrackCommand
-                ) { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
-                    return .success
-                }
+                    command: commandCenter.previousTrackCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
+                    }
+                )
             case "seekforward":
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.skipForwardCommand
-                ) { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
-                    return .success
-                }
+                    command: commandCenter.skipForwardCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
+                    }
+                )
             case "seekbackward":
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.skipBackwardCommand
-                ) { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
-                    return .success
-                }
+                    command: commandCenter.skipBackwardCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
+                    }
+                )
             case "stop":
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.stopCommand
-                ) { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "stop"])
-                    return .success
-                }
+                    command: commandCenter.stopCommand,
+                    emit: { [weak self] in
+                        self?.notifyListeners("actionHandler", data: ["action": "stop"])
+                    }
+                )
             case "seekto":
                 self.configureActionHandler(
                     action: action,
                     enabled: enabled,
-                    command: commandCenter.changePlaybackPositionCommand
-                ) { [weak self] event in
-                    guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
-                        return .commandFailed
+                    command: commandCenter.changePlaybackPositionCommand,
+                    handler: { [weak self] event in
+                        guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                            return .commandFailed
+                        }
+                        self?.notifyListeners("actionHandler", data: [
+                            "action": "seekto",
+                            "seekTime": positionEvent.positionTime
+                        ])
+                        return .success
                     }
-                    self?.notifyListeners("actionHandler", data: [
-                        "action": "seekto",
-                        "seekTime": positionEvent.positionTime
-                    ])
-                    return .success
-                }
+                )
             default:
                 call.reject("Unsupported action: \(action)")
                 return
@@ -249,10 +250,32 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         removeActionTarget(for: action, command: command)
         guard enabled else {
             command.isEnabled = false
-            registeredRemoteHandlers.removeValue(forKey: action)
+            registeredActionEmitters.removeValue(forKey: action)
             return
         }
-        registeredRemoteHandlers[action] = handler
+        registeredActionEmitters.removeValue(forKey: action)
+        let token = command.addTarget(handler: handler)
+        actionTargetTokens[action] = token
+        command.isEnabled = true
+    }
+
+    private func configureActionHandler(
+        action: String,
+        enabled: Bool,
+        command: MPRemoteCommand,
+        emit: @escaping () -> Void
+    ) {
+        removeActionTarget(for: action, command: command)
+        guard enabled else {
+            command.isEnabled = false
+            registeredActionEmitters.removeValue(forKey: action)
+            return
+        }
+        registeredActionEmitters[action] = emit
+        let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { _ in
+            emit()
+            return .success
+        }
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
         command.isEnabled = true
@@ -262,15 +285,12 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         if let token = actionTargetTokens.removeValue(forKey: action) {
             command.removeTarget(token)
         }
-        registeredRemoteHandlers.removeValue(forKey: action)
+        registeredActionEmitters.removeValue(forKey: action)
     }
 
-    /// Invokes the native remote-command handler registered for an action (used by XCTest).
-    internal func testingInvokeRemoteCommand(_ action: String, event: MPRemoteCommandEvent) {
-        guard let handler = registeredRemoteHandlers[action] else {
-            return
-        }
-        _ = handler(event)
+    /// Invokes the native remote-command path registered for an action (used by XCTest).
+    internal func testingInvokeRemoteCommand(_ action: String) {
+        registeredActionEmitters[action]?()
     }
 
     private func configureAudioSessionForNowPlaying() {
