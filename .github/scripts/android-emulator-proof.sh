@@ -19,7 +19,6 @@ bunx cap sync android
 
 cd android
 adb wait-for-device
-adb shell pm grant app.capgo.media.session android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null || true
 gradle_status=0
 ./gradlew :app:connectedDebugAndroidTest || gradle_status=$?
 
@@ -27,11 +26,7 @@ pr69_export_screenshots="/sdcard/pr69-screenshots-export"
 pr69_external_screenshots="/storage/emulated/0/Android/data/app.capgo.media.session/files/pr69-screenshots"
 
 collect_pr69_device_artifacts() {
-  adb shell run-as app.capgo.media.session ls -la files/pr69-screenshots 2>/dev/null || true
-  adb pull "/sdcard/Download/pr69-screenshots/." "$screenshots_dir/" || true
-  if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
-    adb pull "${pr69_export_screenshots}/." "$screenshots_dir/" || true
-  fi
+  adb pull "${pr69_export_screenshots}/." "$screenshots_dir/" || true
   if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
     adb exec-out run-as app.capgo.media.session tar -C files -c pr69-screenshots 2>/dev/null \
       | tar -x -C "$screenshots_dir" --strip-components=1 || true
