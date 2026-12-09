@@ -151,7 +151,7 @@ jobs:
           name: android-emulator-pr69
           path: build/android-emulator-proof/**
       - name: Push PR69 screenshots branch
-        if: success()
+        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           SHORT_SHA: ${{ github.sha }}
         run: |

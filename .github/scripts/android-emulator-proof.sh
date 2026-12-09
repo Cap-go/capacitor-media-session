@@ -20,7 +20,8 @@ bunx cap sync android
 cd android
 adb wait-for-device
 adb shell pm grant app.capgo.media.session android.permission.WRITE_EXTERNAL_STORAGE 2>/dev/null || true
-./gradlew :app:connectedDebugAndroidTest
+gradle_status=0
+./gradlew :app:connectedDebugAndroidTest || gradle_status=$?
 
 adb pull "/sdcard/Download/pr69-screenshots/." "$screenshots_dir/" || true
 if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
@@ -28,6 +29,11 @@ if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
     | tar -x -C "$screenshots_dir" --strip-components=1 || true
 fi
 adb logcat -d >"$screenshots_dir/logcat-pr69.txt"
+
+if [ "$gradle_status" -ne 0 ]; then
+  echo "connectedDebugAndroidTest failed with exit code ${gradle_status}"
+  exit "$gradle_status"
+fi
 
 if ! compgen -G "$screenshots_dir/*.png" >/dev/null; then
   echo "No PR69 screenshots were captured on the emulator."

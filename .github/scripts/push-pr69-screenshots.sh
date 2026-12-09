@@ -39,7 +39,7 @@ cp "${source_dir}"/*.png "$worktree_dir/pr-69/${short_sha}/"
   cd "$worktree_dir"
   git add "pr-69/${short_sha}"
   git commit -m "PR69 emulator screenshots at ${short_sha}"
-  git push origin "$branch"
+  git push origin "HEAD:refs/heads/${branch}"
 )
 
 for png in "$worktree_dir/pr-69/${short_sha}"/*.png; do

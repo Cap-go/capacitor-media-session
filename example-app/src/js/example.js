@@ -55,6 +55,8 @@ const readPr69State = (key) => {
   }
 };
 
+const awaitNativeMediaSession = () => MediaSession.getPluginVersion();
+
 const clearPr69ProofState = () => {
   writePr69State('phase', 'idle');
   writePr69State('handler-first-count', '0');
@@ -81,10 +83,12 @@ const runPr69PrepareHandlerProof = async () => {
       const next = Number(readPr69State('handler-first-count') ?? '0') + 1;
       writePr69State('handler-first-count', String(next));
     });
+    await awaitNativeMediaSession();
     await MediaSession.setActionHandler({ action: 'play' }, () => {
       const next = Number(readPr69State('handler-second-count') ?? '0') + 1;
       writePr69State('handler-second-count', String(next));
     });
+    await awaitNativeMediaSession();
     writePr69State('phase', 'prepared');
     setE2eOutcome('PR69:handler:prepared');
   } catch (error) {
@@ -109,6 +113,7 @@ const runPr69VerifyHandlerAfterPlay = async () => {
   writePr69State('second-at-remove', String(second));
   try {
     await MediaSession.setActionHandler({ action: 'play' }, null);
+    await awaitNativeMediaSession();
   } catch (error) {
     handleError(error);
     const message = error instanceof Error ? error.message : String(error);
