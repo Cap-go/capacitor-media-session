@@ -60,26 +60,39 @@ final class AudioSessionActivatorTests: XCTestCase {
         XCTAssertEqual(session.activeCalls, [true])
     }
 
-    func testSwitchesAmbientToPlaybackKeepingCompatibleOptionsAndMode() {
-        let session = FakeAudioSession(category: .ambient, mode: .moviePlayback, options: [.mixWithOthers, .duckOthers])
+    func testKeepsHostAmbientSession() {
+        let session = FakeAudioSession(category: .ambient, mode: .moviePlayback, options: [.mixWithOthers])
+
+        AudioSessionActivator.activateForNowPlaying(session)
+
+        XCTAssertEqual(session.setCategoryCalls, 0)
+        XCTAssertEqual(session.category, .ambient)
+        XCTAssertEqual(session.mode, .moviePlayback)
+        XCTAssertEqual(session.categoryOptions, [.mixWithOthers])
+        XCTAssertEqual(session.activeCalls, [true])
+    }
+
+    func testSwitchesUnconfiguredDefaultToPlaybackKeepingCompatibleOptionsAndMode() {
+        let session = FakeAudioSession(category: .soloAmbient, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
 
         AudioSessionActivator.activateForNowPlaying(session)
 
         XCTAssertEqual(session.setCategoryCalls, 1)
         XCTAssertEqual(session.category, .playback)
-        XCTAssertEqual(session.mode, .moviePlayback)
+        XCTAssertEqual(session.mode, .spokenAudio)
         XCTAssertEqual(session.categoryOptions, [.mixWithOthers, .duckOthers])
         XCTAssertEqual(session.activeCalls, [true])
     }
 
-    func testSwitchingToPlaybackDropsIncompatibleOptionsAndMode() {
-        let session = FakeAudioSession(category: .soloAmbient, mode: .voiceChat, options: [.allowBluetoothA2DP, .mixWithOthers])
+    func testSwitchingDefaultToPlaybackDropsIncompatibleMode() {
+        let session = FakeAudioSession(category: .soloAmbient, mode: .voiceChat)
 
         AudioSessionActivator.activateForNowPlaying(session)
 
+        XCTAssertEqual(session.setCategoryCalls, 1)
         XCTAssertEqual(session.category, .playback)
         XCTAssertEqual(session.mode, .default)
-        XCTAssertEqual(session.categoryOptions, [.mixWithOthers])
+        XCTAssertEqual(session.categoryOptions, [])
         XCTAssertEqual(session.activeCalls, [true])
     }
 
