@@ -31,6 +31,8 @@ cleanup_worktree
 if git ls-remote --heads origin "$branch" | grep -q "$branch"; then
   git fetch origin "$branch"
   git worktree add -B "$branch" "$worktree_dir" "origin/$branch"
+elif git show-ref --verify --quiet "refs/heads/${branch}"; then
+  git worktree add -B "$branch" "$worktree_dir" "$branch"
 else
   git worktree add -b "$branch" "$worktree_dir"
   (
