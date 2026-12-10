@@ -72,27 +72,15 @@ final class AudioSessionActivatorTests: XCTestCase {
         XCTAssertEqual(session.activeCalls, [true])
     }
 
-    func testSwitchesUnconfiguredDefaultToPlaybackKeepingCompatibleOptionsAndMode() {
-        let session = FakeAudioSession(category: .soloAmbient, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+    func testKeepsHostSoloAmbientSession() {
+        let session = FakeAudioSession(category: .soloAmbient, mode: .spokenAudio, options: [.mixWithOthers])
 
         AudioSessionActivator.activateForNowPlaying(session)
 
-        XCTAssertEqual(session.setCategoryCalls, 1)
-        XCTAssertEqual(session.category, .playback)
+        XCTAssertEqual(session.setCategoryCalls, 0)
+        XCTAssertEqual(session.category, .soloAmbient)
         XCTAssertEqual(session.mode, .spokenAudio)
-        XCTAssertEqual(session.categoryOptions, [.mixWithOthers, .duckOthers])
-        XCTAssertEqual(session.activeCalls, [true])
-    }
-
-    func testSwitchingDefaultToPlaybackDropsIncompatibleMode() {
-        let session = FakeAudioSession(category: .soloAmbient, mode: .voiceChat)
-
-        AudioSessionActivator.activateForNowPlaying(session)
-
-        XCTAssertEqual(session.setCategoryCalls, 1)
-        XCTAssertEqual(session.category, .playback)
-        XCTAssertEqual(session.mode, .default)
-        XCTAssertEqual(session.categoryOptions, [])
+        XCTAssertEqual(session.categoryOptions, [.mixWithOthers])
         XCTAssertEqual(session.activeCalls, [true])
     }
 

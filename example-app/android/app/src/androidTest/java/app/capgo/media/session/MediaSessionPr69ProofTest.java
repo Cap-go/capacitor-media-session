@@ -59,6 +59,7 @@ public class MediaSessionPr69ProofTest {
             takeScreenshot(scenario, "02-handler-prepared.png");
 
             triggerNativePlay(scenario);
+            waitForPr69HandlerSecondCount(scenario, 1, 30_000);
             runJs(scenario, "window.__capgoPr69.verifyHandlerAfterPlay()");
             waitForOutcome(scenario, "PR69:handler:removed", 30_000);
             takeScreenshot(scenario, "03-handler-removed.png");
@@ -163,7 +164,46 @@ public class MediaSessionPr69ProofTest {
             }
         );
         assertTrue(latch.await(10, TimeUnit.SECONDS));
-        Thread.sleep(750);
+    }
+
+    private void waitForPr69HandlerSecondCount(ActivityScenario<MainActivity> scenario, int minimum, long timeoutMs)
+        throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            String raw = readSessionStorageValue(scenario, "capgo-pr69:handler-second-count");
+            if (raw != null) {
+                try {
+                    if (Integer.parseInt(raw.trim()) >= minimum) {
+                        return;
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Keep polling.
+                }
+            }
+            Thread.sleep(400);
+        }
+        String raw = readSessionStorageValue(scenario, "capgo-pr69:handler-second-count");
+        throw new AssertionError("Timed out waiting for handler-second-count >= " + minimum + ", last=" + raw);
+    }
+
+    private String readSessionStorageValue(ActivityScenario<MainActivity> scenario, String key) throws Exception {
+        AtomicReference<String> value = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        scenario.onActivity(
+            activity -> {
+                WebView webView = activity.getBridge().getWebView();
+                String script =
+                    "(function(){try{return sessionStorage.getItem('" +
+                    key +
+                    "')||'';}catch(e){return '';}})()";
+                evaluateOnUiThread(webView, script, result -> {
+                    value.set(stripQuotes(result));
+                    latch.countDown();
+                });
+            }
+        );
+        assertTrue(latch.await(15, TimeUnit.SECONDS));
+        return value.get();
     }
 
     private void assertMetadataPopulated(ActivityScenario<MainActivity> scenario) throws Exception {

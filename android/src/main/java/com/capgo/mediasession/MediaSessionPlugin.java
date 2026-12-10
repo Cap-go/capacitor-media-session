@@ -315,11 +315,11 @@ public class MediaSessionPlugin extends Plugin {
             return;
         }
 
+        call.setKeepAlive(true);
         PluginCall previous = actionHandlers.put(action, call);
         if (previous != null && previous != call) {
             previous.release(getBridge());
         }
-        call.setKeepAlive(true);
         if (service != null) {
             service.updatePossibleActions();
         }
