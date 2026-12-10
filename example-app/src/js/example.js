@@ -8,6 +8,7 @@ import '../style.css';
 
 const logOutput = document.getElementById('logOutput');
 const artworkPreview = document.getElementById('artworkPreview');
+const ARTWORK_PREVIEW_PLACEHOLDER_SRC = artworkPreview?.getAttribute('src') ?? '';
 const playbackStateBadge = document.getElementById('playbackStateBadge');
 const playbackStateSelect = document.getElementById('playbackStateSelect');
 const metadataArtworkInput = document.getElementById('metadataArtwork');
@@ -196,6 +197,10 @@ const runPr69ClearMetadataProof = async () => {
     if (albumInput instanceof HTMLInputElement) {
       albumInput.value = '';
     }
+    if (metadataArtworkInput) {
+      metadataArtworkInput.value = '';
+    }
+    resetArtworkPreview();
     writePr69State('metadata-cleared', '1');
     writePr69State('metadata-phase', 'prepared');
     setE2eOutcome('PR69:metadata:prepared');
@@ -280,6 +285,12 @@ const syncArtworkPreview = () => {
   const artwork = metadataArtworkInput?.value?.trim();
   if (artworkPreview && artwork) {
     artworkPreview.src = artwork;
+  }
+};
+
+const resetArtworkPreview = () => {
+  if (artworkPreview) {
+    artworkPreview.src = ARTWORK_PREVIEW_PLACEHOLDER_SRC;
   }
 };
 

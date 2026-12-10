@@ -317,9 +317,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func configureAudioSessionForNowPlaying() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
-        try? session.setActive(true)
+        AudioSessionActivator.activateForNowPlaying(AVAudioSession.sharedInstance())
     }
 
     private func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {
