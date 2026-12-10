@@ -44,18 +44,30 @@ else
   )
 fi
 
-mkdir -p "$worktree_dir/pr-69/${short_sha}"
-cp "${source_dir}"/*.png "$worktree_dir/pr-69/${short_sha}/"
+stage_screenshot_pngs() {
+  mkdir -p "$worktree_dir/pr-69/${short_sha}"
+  cp "${source_dir}"/*.png "$worktree_dir/pr-69/${short_sha}/"
+  (
+    cd "$worktree_dir"
+    git add "pr-69/${short_sha}"
+    if git diff --cached --quiet; then
+      echo "Screenshot PNGs unchanged for ${short_sha}; skipping commit"
+    else
+      git commit -m "PR69 emulator screenshots at ${short_sha}"
+    fi
+  )
+}
 
-(
-  cd "$worktree_dir"
-  git add "pr-69/${short_sha}"
-  if git diff --cached --quiet; then
-    echo "Screenshot PNGs unchanged for ${short_sha}; skipping commit"
-  else
-    git commit -m "PR69 emulator screenshots at ${short_sha}"
-  fi
-)
+reapply_on_winning_branch() {
+  (
+    cd "$worktree_dir"
+    git fetch origin "$branch"
+    git reset --hard "origin/$branch"
+  )
+  stage_screenshot_pngs
+}
+
+stage_screenshot_pngs
 
 push_err_file="$(mktemp)"
 push_ok=0
@@ -69,11 +81,7 @@ for attempt in $(seq 1 "$max_push_attempts"); do
   fi
 
   if grep -qiE 'non-fast-forward|rejected|fetch first' "$push_err_file"; then
-    (
-      cd "$worktree_dir"
-      git fetch origin "$branch"
-      git rebase "origin/$branch"
-    )
+    reapply_on_winning_branch
     if [ "$attempt" -eq "$max_push_attempts" ]; then
       cat "$push_err_file" >&2
       rm -f "$push_err_file"
