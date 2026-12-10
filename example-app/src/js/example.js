@@ -8,10 +8,34 @@ import '../style.css';
 
 const logOutput = document.getElementById('logOutput');
 const artworkPreview = document.getElementById('artworkPreview');
-const ARTWORK_PREVIEW_PLACEHOLDER_SRC = artworkPreview?.getAttribute('src') ?? '';
 const playbackStateBadge = document.getElementById('playbackStateBadge');
 const playbackStateSelect = document.getElementById('playbackStateSelect');
 const metadataArtworkInput = document.getElementById('metadataArtwork');
+
+/** 1x1 PNG for deterministic native artwork in PR69 proof (no network). */
+const PR69_DETERMINISTIC_ARTWORK_SRC =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+/** The Android proof test launches the page with this query flag (see MainActivity). */
+const PR69_PROOF_QUERY_PARAM = 'pr69Proof';
+
+const isPr69ProofLaunch = () => {
+  try {
+    return new URLSearchParams(window.location.search).get(PR69_PROOF_QUERY_PARAM) === '1';
+  } catch {
+    return false;
+  }
+};
+
+// Proof launches must not depend on the network: swap the remote default artwork for the data URL
+// before the placeholder is captured and before bootstrap() calls applyMetadata(). The demo default
+// (remote placehold.co artwork) is unchanged for normal launches.
+if (isPr69ProofLaunch()) {
+  if (metadataArtworkInput) {
+    metadataArtworkInput.value = PR69_DETERMINISTIC_ARTWORK_SRC;
+  }
+  artworkPreview?.setAttribute('src', PR69_DETERMINISTIC_ARTWORK_SRC);
+}
+const ARTWORK_PREVIEW_PLACEHOLDER_SRC = artworkPreview?.getAttribute('src') ?? '';
 const logs = [];
 const maxLogEntries = 50;
 let mediaKeyActionCount = 0;
@@ -57,10 +81,6 @@ const readPr69State = (key) => {
 };
 
 const awaitNativeMediaSession = () => MediaSession.getPluginVersion();
-
-/** 1x1 PNG for deterministic native artwork in PR69 proof (no network). */
-const PR69_DETERMINISTIC_ARTWORK_SRC =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const clearPr69ProofState = () => {
   writePr69State('phase', 'idle');

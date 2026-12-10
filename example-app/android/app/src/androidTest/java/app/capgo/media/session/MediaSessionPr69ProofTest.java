@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.ValueCallback;
@@ -50,7 +51,7 @@ public class MediaSessionPr69ProofTest {
 
     @Test
     public void handlerReplaceRemoveAndMetadataClearProof() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(proofLaunchIntent())) {
             waitForHarnessReady(scenario);
             takeScreenshot(scenario, "01-harness-ready.png");
 
@@ -77,6 +78,12 @@ public class MediaSessionPr69ProofTest {
             assertMetadataCleared(scenario);
             takeScreenshot(scenario, "05-metadata-cleared.png");
         }
+    }
+
+    /** Launches MainActivity in PR69 proof mode so startup never waits on the remote default artwork. */
+    private Intent proofLaunchIntent() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        return new Intent(context, MainActivity.class).putExtra(MainActivity.EXTRA_PR69_PROOF, true);
     }
 
     private File screenshotDir(Context context) {
