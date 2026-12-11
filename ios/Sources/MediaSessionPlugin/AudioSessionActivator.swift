@@ -16,8 +16,13 @@ protocol AudioSessionConfiguring: AnyObject {
 extension AVAudioSession: AudioSessionConfiguring {}
 
 enum AudioSessionActivator {
-    /// Activates the session for Now Playing without overwriting the host's category, mode or options.
+    /// Activates the session for Now Playing. Only the untouched system default
+    /// (`.soloAmbient`, `.default`, no options) is upgraded to `.playback`, so audio keeps
+    /// playing on lock or with the Silent switch. Any host-configured session is left as is.
     static func activateForNowPlaying(_ session: AudioSessionConfiguring) {
+        if session.category == .soloAmbient, session.mode == .default, session.categoryOptions.isEmpty {
+            try? session.setCategory(.playback, mode: .default, options: [])
+        }
         try? session.setActive(true, options: [])
     }
 }

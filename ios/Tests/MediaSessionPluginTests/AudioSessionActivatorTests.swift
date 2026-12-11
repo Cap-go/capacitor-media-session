@@ -72,6 +72,18 @@ final class AudioSessionActivatorTests: XCTestCase {
         XCTAssertEqual(session.activeCalls, [true])
     }
 
+    func testUpgradesUntouchedDefaultSessionToPlayback() {
+        let session = FakeAudioSession(category: .soloAmbient, mode: .default, options: [])
+
+        AudioSessionActivator.activateForNowPlaying(session)
+
+        XCTAssertEqual(session.setCategoryCalls, 1)
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertEqual(session.mode, .default)
+        XCTAssertEqual(session.categoryOptions, [])
+        XCTAssertEqual(session.activeCalls, [true])
+    }
+
     func testKeepsHostSoloAmbientSession() {
         let session = FakeAudioSession(category: .soloAmbient, mode: .spokenAudio, options: [.mixWithOthers])
 
