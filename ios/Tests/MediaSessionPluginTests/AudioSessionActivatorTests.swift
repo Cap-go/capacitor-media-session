@@ -84,6 +84,40 @@ final class AudioSessionActivatorTests: XCTestCase {
         XCTAssertEqual(session.activeCalls, [true])
     }
 
+    func testUpgradesDefaultSessionWhenOptInIsExplicitlyTrue() {
+        let session = FakeAudioSession(category: .soloAmbient, mode: .default, options: [])
+
+        AudioSessionActivator.activateForNowPlaying(session, upgradeDefaultSession: true)
+
+        XCTAssertEqual(session.setCategoryCalls, 1)
+        XCTAssertEqual(session.category, .playback)
+        XCTAssertEqual(session.mode, .default)
+        XCTAssertEqual(session.categoryOptions, [])
+        XCTAssertEqual(session.activeCalls, [true])
+    }
+
+    func testKeepsDefaultSessionWhenHostOptsOut() {
+        let session = FakeAudioSession(category: .soloAmbient, mode: .default, options: [])
+
+        AudioSessionActivator.activateForNowPlaying(session, upgradeDefaultSession: false)
+
+        XCTAssertEqual(session.setCategoryCalls, 0)
+        XCTAssertEqual(session.category, .soloAmbient)
+        XCTAssertEqual(session.mode, .default)
+        XCTAssertEqual(session.categoryOptions, [])
+        XCTAssertEqual(session.activeCalls, [true])
+    }
+
+    func testKeepsHostAmbientSessionWhenHostOptsOut() {
+        let session = FakeAudioSession(category: .ambient, mode: .default, options: [])
+
+        AudioSessionActivator.activateForNowPlaying(session, upgradeDefaultSession: false)
+
+        XCTAssertEqual(session.setCategoryCalls, 0)
+        XCTAssertEqual(session.category, .ambient)
+        XCTAssertEqual(session.activeCalls, [true])
+    }
+
     func testKeepsHostSoloAmbientSession() {
         let session = FakeAudioSession(category: .soloAmbient, mode: .spokenAudio, options: [.mixWithOthers])
 

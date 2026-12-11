@@ -317,7 +317,11 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func configureAudioSessionForNowPlaying() {
-        AudioSessionActivator.activateForNowPlaying(AVAudioSession.sharedInstance())
+        let upgradeDefaultSession = getConfig().getBoolean("iosAutoConfigureAudioSession", true)
+        AudioSessionActivator.activateForNowPlaying(
+            AVAudioSession.sharedInstance(),
+            upgradeDefaultSession: upgradeDefaultSession
+        )
     }
 
     private func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {
