@@ -32,6 +32,8 @@ public class MediaSessionService extends Service {
     private static final String TAG = "MediaSessionService";
     private static final String CHANNEL_ID = "playback";
     private static final int NOTIFICATION_ID = 1;
+    static final long PLAY_BUTTON_ACTION = PlaybackStateCompat.ACTION_PLAY;
+    static final long PAUSE_BUTTON_ACTION = PlaybackStateCompat.ACTION_PAUSE;
 
     public static int getOrphanMediaButtonGuardCount() {
         return orphanMediaButtonGuardCount.get();
@@ -147,10 +149,7 @@ public class MediaSessionService extends Service {
             new NotificationCompat.Action(
                 R.drawable.ic_baseline_play_arrow_24,
                 "Play",
-                MediaButtonReceiver.buildMediaButtonPendingIntent(
-                    this,
-                    PlaybackStateCompat.ACTION_PLAY_PAUSE | PlaybackStateCompat.ACTION_PLAY
-                )
+                MediaButtonReceiver.buildMediaButtonPendingIntent(this, PLAY_BUTTON_ACTION)
             )
         );
         notificationActions.put(
@@ -158,10 +157,7 @@ public class MediaSessionService extends Service {
             new NotificationCompat.Action(
                 R.drawable.ic_baseline_pause_24,
                 "Pause",
-                MediaButtonReceiver.buildMediaButtonPendingIntent(
-                    this,
-                    PlaybackStateCompat.ACTION_PLAY_PAUSE | PlaybackStateCompat.ACTION_PAUSE
-                )
+                MediaButtonReceiver.buildMediaButtonPendingIntent(this, PAUSE_BUTTON_ACTION)
             )
         );
         notificationActions.put(
