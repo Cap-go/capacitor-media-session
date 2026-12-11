@@ -89,6 +89,17 @@ npx cap sync
 
 ## API
 
+<!-- capgo-related-plugins:start -->
+## Related Capgo Plugins
+
+### Need more features? Full-suite Capgo plugins
+
+This plugin is a focused, lightweight package. If you need a broader native feature set in one plugin:
+
+- [`@capgo/capacitor-native-audio`](https://github.com/Cap-go/capacitor-native-audio) ([docs](https://capgo.app/docs/plugins/native-audio/)) — Need more than OS lockscreen, Control Center, and Android notification media controls, metadata, and playback position state? `@capgo/capacitor-native-audio` includes this plus Full native audio playback engine, asset preloading, queue management, and audio routing.
+
+<!-- capgo-related-plugins:end -->
+
 <docgen-index>
 
 * [`setMetadata(...)`](#setmetadata)
