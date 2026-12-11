@@ -32,6 +32,8 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class MediaSessionPr69ProofTest {
 
+    private static final String LOCAL_ARTWORK_PREFIX = "data:image/png;base64,";
+
     private UiDevice device;
 
     @Before
@@ -53,6 +55,7 @@ public class MediaSessionPr69ProofTest {
     public void handlerReplaceRemoveAndMetadataClearProof() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(proofLaunchIntent())) {
             waitForHarnessReady(scenario);
+            assertProofStartupUsedLocalArtwork(scenario);
             takeScreenshot(scenario, "01-harness-ready.png");
 
             runJs(scenario, "window.__capgoPr69.prepareHandlerProof()");
@@ -111,6 +114,50 @@ public class MediaSessionPr69ProofTest {
             Thread.sleep(500);
         }
         throw new AssertionError("Harness did not become ready");
+    }
+
+    /**
+     * Fails if readiness was reached through the remote default artwork: the page must have been loaded with the
+     * proof query flag, and the artwork applied by bootstrap() must be the local data URL, not placehold.co.
+     */
+    private void assertProofStartupUsedLocalArtwork(ActivityScenario<MainActivity> scenario) throws Exception {
+        String proofFlag = evaluateString(
+            scenario,
+            "(function(){return new URLSearchParams(window.location.search).get('pr69Proof')||'';})()"
+        );
+        assertEquals("Proof page was not loaded with the pr69Proof flag", "1", proofFlag);
+        String artworkInput = evaluateString(
+            scenario,
+            "(function(){var el=document.getElementById('metadataArtwork');return el?el.value:'';})()"
+        );
+        assertTrue(
+            "Bootstrap artwork is not the local data URL: " + artworkInput,
+            artworkInput != null && artworkInput.startsWith(LOCAL_ARTWORK_PREFIX)
+        );
+        String artworkPreview = evaluateString(
+            scenario,
+            "(function(){var el=document.getElementById('artworkPreview');return el?el.getAttribute('src'):'';})()"
+        );
+        assertTrue(
+            "Artwork preview is not the local data URL: " + artworkPreview,
+            artworkPreview != null && artworkPreview.startsWith(LOCAL_ARTWORK_PREFIX)
+        );
+    }
+
+    private String evaluateString(ActivityScenario<MainActivity> scenario, String script) throws Exception {
+        AtomicReference<String> value = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        scenario.onActivity(
+            activity -> {
+                WebView webView = activity.getBridge().getWebView();
+                evaluateOnUiThread(webView, script, result -> {
+                    value.set(stripQuotes(result));
+                    latch.countDown();
+                });
+            }
+        );
+        assertTrue(latch.await(15, TimeUnit.SECONDS));
+        return value.get();
     }
 
     private void waitForOutcome(ActivityScenario<MainActivity> scenario, String expected, long timeoutMs) throws Exception {
