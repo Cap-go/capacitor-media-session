@@ -87,6 +87,55 @@ npm install @capgo/capacitor-media-session
 npx cap sync
 ```
 
+## Configuration
+
+<docgen-config>
+<!--Update the source file JSDoc comments and rerun docgen to update the docs below-->
+
+Configure MediaSession in `capacitor.config` under `plugins.MediaSession`.
+
+| Prop                               | Type                 | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Default           |
+| ---------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| **`iosAutoConfigureAudioSession`** | <code>boolean</code> | iOS only. When `true` (default), `setPlaybackState({ playbackState: 'playing' })` changes an audio session that is exactly `.soloAmbient` category, `.default` mode and no options to `.playback` before activating it, so audio keeps playing when the device locks or the Silent switch is on. iOS cannot tell an untouched session from one the app set to that exact default on purpose, so both are upgraded. Every other host-configured category, mode and options (for example `.ambient`, or `.playback` with `.mixWithOthers`) is never changed. Set to `false` to skip the upgrade entirely and keep `.soloAmbient` / `.default` / `[]`. Behaviour change: starting with the first release after 9.0.0 the upgrade is on by default. | <code>true</code> |
+
+### Examples
+
+In `capacitor.config.json`:
+
+```json
+{
+  "plugins": {
+    "MediaSession": {
+      "iosAutoConfigureAudioSession": false
+    }
+  }
+}
+```
+
+In `capacitor.config.ts`:
+
+```ts
+/// <reference types="@capgo/capacitor-media-session" />
+
+import { CapacitorConfig } from '@capacitor/cli';
+
+const config: CapacitorConfig = {
+  plugins: {
+    MediaSession: {
+      iosAutoConfigureAudioSession: false,
+    },
+  },
+};
+
+export default config;
+```
+
+</docgen-config>
+
+### Behaviour change: iOS audio session on `playing`
+
+Starting with the first release after 9.0.0, `setPlaybackState({ playbackState: 'playing' })` on iOS changes an audio session that is exactly `.soloAmbient` category, `.default` mode and no options to `.playback` before activating it. This covers an untouched session and also an app that set that exact default tuple on purpose, because iOS cannot tell them apart. Any other host-configured category, mode or options is never changed. To keep `.soloAmbient` / `.default` / `[]`, set `iosAutoConfigureAudioSession: false` (see [Configuration](#configuration)).
+
 <!-- capgo-related-plugins:start -->
 ## Related Capgo Plugins
 
@@ -123,6 +172,7 @@ setMetadata(options: MetadataOptions) => Promise<void>
 ```
 
 Sets metadata of the currently playing media.
+Replaces title, artist, album and artwork on each call. Omitted fields are cleared.
 
 | Param         | Type                                                        |
 | ------------- | ----------------------------------------------------------- |
@@ -153,6 +203,7 @@ setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null) =
 ```
 
 Registers a handler for a media session action.
+Replaces any prior handler for the same action. Pass null to remove it.
 
 | Param         | Type                                                                  |
 | ------------- | --------------------------------------------------------------------- |

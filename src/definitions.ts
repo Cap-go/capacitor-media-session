@@ -1,3 +1,33 @@
+/// <reference types="@capacitor/cli" />
+
+declare module '@capacitor/cli' {
+  export interface PluginsConfig {
+    /**
+     * Configure MediaSession in `capacitor.config` under `plugins.MediaSession`.
+     */
+    MediaSession?: {
+      /**
+       * iOS only. When `true` (default), `setPlaybackState({ playbackState: 'playing' })`
+       * changes an audio session that is exactly `.soloAmbient` category, `.default` mode
+       * and no options to `.playback` before activating it, so audio keeps playing when the
+       * device locks or the Silent switch is on.
+       *
+       * iOS cannot tell an untouched session from one the app set to that exact default
+       * on purpose, so both are upgraded. Every other host-configured category, mode and
+       * options (for example `.ambient`, or `.playback` with `.mixWithOthers`) is never changed.
+       *
+       * Set to `false` to skip the upgrade entirely and keep `.soloAmbient` / `.default` / `[]`.
+       *
+       * Behaviour change: starting with the first release after 9.0.0 the upgrade is on by default.
+       *
+       * @default true
+       * @example false
+       */
+      iosAutoConfigureAudioSession?: boolean;
+    };
+  }
+}
+
 export interface MediaImage {
   src: string;
   sizes?: string;
@@ -26,7 +56,7 @@ export interface ActionHandlerOptions {
 
 export type ActionHandler = (details: ActionDetails) => void;
 
-interface ActionDetails {
+export interface ActionDetails {
   action: MediaSessionAction;
   seekTime?: number | null;
 }
@@ -44,6 +74,7 @@ export interface DiagnosticState {
 export interface MediaSessionPlugin {
   /**
    * Sets metadata of the currently playing media.
+   * Replaces title, artist, album and artwork on each call. Omitted fields are cleared.
    */
   setMetadata(options: MetadataOptions): Promise<void>;
   /**
@@ -52,6 +83,7 @@ export interface MediaSessionPlugin {
   setPlaybackState(options: PlaybackStateOptions): Promise<void>;
   /**
    * Registers a handler for a media session action.
+   * Replaces any prior handler for the same action. Pass null to remove it.
    */
   setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void>;
   /**

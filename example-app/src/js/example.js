@@ -11,11 +11,37 @@ const artworkPreview = document.getElementById('artworkPreview');
 const playbackStateBadge = document.getElementById('playbackStateBadge');
 const playbackStateSelect = document.getElementById('playbackStateSelect');
 const metadataArtworkInput = document.getElementById('metadataArtwork');
+
+/** 1x1 PNG for deterministic native artwork in PR69 proof (no network). */
+const PR69_DETERMINISTIC_ARTWORK_SRC =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+/** The Android proof test launches the page with this query flag (see MainActivity). */
+const PR69_PROOF_QUERY_PARAM = 'pr69Proof';
+
+const isPr69ProofLaunch = () => {
+  try {
+    return new URLSearchParams(window.location.search).get(PR69_PROOF_QUERY_PARAM) === '1';
+  } catch {
+    return false;
+  }
+};
+
+// Proof launches must not depend on the network: swap the remote default artwork for the data URL
+// before the placeholder is captured and before bootstrap() calls applyMetadata(). The demo default
+// (remote placehold.co artwork) is unchanged for normal launches.
+if (isPr69ProofLaunch()) {
+  if (metadataArtworkInput) {
+    metadataArtworkInput.value = PR69_DETERMINISTIC_ARTWORK_SRC;
+  }
+  artworkPreview?.setAttribute('src', PR69_DETERMINISTIC_ARTWORK_SRC);
+}
+const ARTWORK_PREVIEW_PLACEHOLDER_SRC = artworkPreview?.getAttribute('src') ?? '';
 const logs = [];
 const maxLogEntries = 50;
 let mediaKeyActionCount = 0;
 
 const e2eStoragePrefix = 'capgo-media-session-e2e:';
+const pr69StoragePrefix = 'capgo-pr69:';
 const harnessInstanceId = globalThis.crypto?.randomUUID?.() ?? `harness-${Date.now()}`;
 
 const e2eOutcomeLabel = document.getElementById('e2e-outcome-label');
@@ -36,6 +62,181 @@ const readE2eState = (key) => {
   } catch {
     return null;
   }
+};
+
+const writePr69State = (key, value) => {
+  try {
+    sessionStorage.setItem(`${pr69StoragePrefix}${key}`, value);
+  } catch {
+    // Ignore storage errors in the harness.
+  }
+};
+
+const readPr69State = (key) => {
+  try {
+    return sessionStorage.getItem(`${pr69StoragePrefix}${key}`);
+  } catch {
+    return null;
+  }
+};
+
+const awaitNativeMediaSession = () => MediaSession.getPluginVersion();
+
+const clearPr69ProofState = () => {
+  writePr69State('phase', 'idle');
+  writePr69State('handler-first-count', '0');
+  writePr69State('handler-second-count', '0');
+  writePr69State('second-at-remove', '0');
+  writePr69State('metadata-phase', 'idle');
+  writePr69State('metadata-cleared', '0');
+};
+
+const runPr69PrepareHandlerProof = async () => {
+  clearPr69ProofState();
+  setE2eOutcome('PR69:handler:running');
+  writePr69State('handler-first-count', '0');
+  writePr69State('handler-second-count', '0');
+  try {
+    await MediaSession.setMetadata({
+      title: 'PR69 handler proof',
+      artist: 'Capgo',
+      album: 'Proof',
+      artwork: [],
+    });
+    await MediaSession.setPlaybackState({ playbackState: 'playing' });
+    await MediaSession.setActionHandler({ action: 'play' }, () => {
+      const next = Number(readPr69State('handler-first-count') ?? '0') + 1;
+      writePr69State('handler-first-count', String(next));
+    });
+    await awaitNativeMediaSession();
+    await MediaSession.setActionHandler({ action: 'play' }, () => {
+      const next = Number(readPr69State('handler-second-count') ?? '0') + 1;
+      writePr69State('handler-second-count', String(next));
+    });
+    await awaitNativeMediaSession();
+    writePr69State('phase', 'prepared');
+    setE2eOutcome('PR69:handler:prepared');
+  } catch (error) {
+    handleError(error);
+    const message = error instanceof Error ? error.message : String(error);
+    setE2eOutcome(`PR69:handler:error:${message}`);
+  }
+};
+
+const runPr69VerifyHandlerAfterPlay = async () => {
+  const phase = readPr69State('phase');
+  if (phase !== 'prepared') {
+    setE2eOutcome('PR69:handler:bad-phase');
+    return;
+  }
+  const first = Number(readPr69State('handler-first-count') ?? '0');
+  const second = Number(readPr69State('handler-second-count') ?? '0');
+  if (first !== 0 || second < 1) {
+    setE2eOutcome(`PR69:handler:replace-failed:${first}:${second}`);
+    return;
+  }
+  writePr69State('second-at-remove', String(second));
+  try {
+    await MediaSession.setActionHandler({ action: 'play' }, null);
+    await awaitNativeMediaSession();
+  } catch (error) {
+    handleError(error);
+    const message = error instanceof Error ? error.message : String(error);
+    setE2eOutcome(`PR69:handler:error:${message}`);
+    return;
+  }
+  writePr69State('phase', 'removed');
+  setE2eOutcome('PR69:handler:removed');
+};
+
+const runPr69FinalizeHandlerProof = async () => {
+  const phase = readPr69State('phase');
+  if (phase !== 'removed') {
+    setE2eOutcome('PR69:handler:bad-phase');
+    return;
+  }
+  const atRemove = Number(readPr69State('second-at-remove') ?? '0');
+  const second = Number(readPr69State('handler-second-count') ?? '0');
+  if (atRemove < 1 || second !== atRemove) {
+    setE2eOutcome(`PR69:handler:remove-failed:${atRemove}:${second}`);
+    return;
+  }
+  setE2eOutcome('PR69:handler:success');
+};
+
+const runPr69PopulateMetadataProof = async () => {
+  writePr69State('metadata-cleared', '0');
+  writePr69State('metadata-phase', 'running');
+  setE2eOutcome('PR69:metadata:running');
+  try {
+    if (metadataArtworkInput) {
+      metadataArtworkInput.value = PR69_DETERMINISTIC_ARTWORK_SRC;
+    }
+    const titleInput = document.getElementById('metadataTitle');
+    const artistInput = document.getElementById('metadataArtist');
+    const albumInput = document.getElementById('metadataAlbum');
+    if (titleInput instanceof HTMLInputElement) {
+      titleInput.value = 'PR69 Metadata';
+    }
+    if (artistInput instanceof HTMLInputElement) {
+      artistInput.value = 'Clear Test';
+    }
+    if (albumInput instanceof HTMLInputElement) {
+      albumInput.value = 'Before';
+    }
+    await MediaSession.setMetadata({
+      title: 'PR69 Metadata',
+      artist: 'Clear Test',
+      album: 'Before',
+      artwork: [{ src: PR69_DETERMINISTIC_ARTWORK_SRC }],
+    });
+    await awaitNativeMediaSession();
+    syncArtworkPreview();
+    writePr69State('metadata-phase', 'populated');
+    setE2eOutcome('PR69:metadata:populated');
+  } catch (error) {
+    handleError(error);
+    const message = error instanceof Error ? error.message : String(error);
+    setE2eOutcome(`PR69:metadata:error:${message}`);
+  }
+};
+
+const runPr69ClearMetadataProof = async () => {
+  const titleInput = document.getElementById('metadataTitle');
+  const artistInput = document.getElementById('metadataArtist');
+  const albumInput = document.getElementById('metadataAlbum');
+  try {
+    await MediaSession.setMetadata({});
+    await awaitNativeMediaSession();
+    if (titleInput instanceof HTMLInputElement) {
+      titleInput.value = '';
+    }
+    if (artistInput instanceof HTMLInputElement) {
+      artistInput.value = '';
+    }
+    if (albumInput instanceof HTMLInputElement) {
+      albumInput.value = '';
+    }
+    if (metadataArtworkInput) {
+      metadataArtworkInput.value = '';
+    }
+    resetArtworkPreview();
+    writePr69State('metadata-cleared', '1');
+    writePr69State('metadata-phase', 'prepared');
+    setE2eOutcome('PR69:metadata:prepared');
+  } catch (error) {
+    handleError(error);
+    const message = error instanceof Error ? error.message : String(error);
+    setE2eOutcome(`PR69:metadata:error:${message}`);
+  }
+};
+
+globalThis.__capgoPr69 = {
+  prepareHandlerProof: () => runPr69PrepareHandlerProof(),
+  verifyHandlerAfterPlay: () => runPr69VerifyHandlerAfterPlay(),
+  finalizeHandlerProof: () => runPr69FinalizeHandlerProof(),
+  populateMetadataProof: () => runPr69PopulateMetadataProof(),
+  clearMetadataProof: () => runPr69ClearMetadataProof(),
 };
 
 const updateOrphanRunMarker = (runId) => {
@@ -104,6 +305,12 @@ const syncArtworkPreview = () => {
   const artwork = metadataArtworkInput?.value?.trim();
   if (artworkPreview && artwork) {
     artworkPreview.src = artwork;
+  }
+};
+
+const resetArtworkPreview = () => {
+  if (artworkPreview) {
+    artworkPreview.src = ARTWORK_PREVIEW_PLACEHOLDER_SRC;
   }
 };
 
