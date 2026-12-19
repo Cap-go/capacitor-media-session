@@ -16,6 +16,17 @@ export class MediaSessionWeb extends WebPlugin implements MediaSessionPlugin {
       throw this.unavailable('Media Session API not available in this browser.');
     }
 
+    const hasMetadata =
+      Boolean(options.title?.length) ||
+      Boolean(options.artist?.length) ||
+      Boolean(options.album?.length) ||
+      Boolean(options.artwork?.length);
+
+    if (!hasMetadata) {
+      mediaSession.metadata = null;
+      return;
+    }
+
     const MediaMetadataCtor = (window as any).MediaMetadata;
     if (MediaMetadataCtor) {
       mediaSession.metadata = new MediaMetadataCtor(options);
