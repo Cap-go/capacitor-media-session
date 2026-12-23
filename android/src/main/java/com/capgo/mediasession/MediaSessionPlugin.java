@@ -303,8 +303,12 @@ public class MediaSessionPlugin extends Plugin {
             return;
         }
 
+        JSObject options = call.getData();
+        boolean hasEnabledOption = options.has("enabled");
         boolean enabled = call.getBoolean("enabled", true);
-        if (!enabled) {
+        boolean legacyNullHandlerRemoval = !hasEnabledOption && PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId());
+
+        if (!enabled || legacyNullHandlerRemoval) {
             clearActionHandler(action);
             resolveCallIfTracked(call);
             updateServiceActionsIfNeeded();
@@ -366,6 +370,7 @@ public class MediaSessionPlugin extends Plugin {
         }
         callbackActionHandlers.clear();
         super.removeAllListeners();
+        updateServiceActionsIfNeeded();
     }
 
     public boolean hasActionHandler(String action) {

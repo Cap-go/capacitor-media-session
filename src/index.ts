@@ -2,7 +2,15 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import { dispatchBridgeActionHandler, setBridgeActionHandler } from './action-handler-bridge';
 import { androidUsesActionHandlerCallback, androidUsesActionHandlerListener } from './android-action-handler-mode';
+import {
+  releaseAndroidLegacyActionCallback,
+  trackAndroidLegacyActionCallback,
+} from './android-legacy-action-callbacks';
 import type { ActionDetails, ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
+
+function iosMediaSessionUsesNativeBridge(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('MediaSession');
+}
 
 type NativeActionHandlerOptions = ActionHandlerOptions & {
   enabled?: boolean;
@@ -51,6 +59,10 @@ const MediaSession: MediaSessionPlugin = {
     const platform = Capacitor.getPlatform();
 
     if (platform === 'ios') {
+      if (!iosMediaSessionUsesNativeBridge()) {
+        await MediaSessionNative.setActionHandler(options, handler);
+        return;
+      }
       await ensureNativeActionListener();
       setBridgeActionHandler(options.action, handler);
       await MediaSessionNative.setActionHandler({ ...options, enabled: handler != null });
@@ -67,8 +79,10 @@ const MediaSession: MediaSessionPlugin = {
       }
       if (androidUsesActionHandlerCallback()) {
         if (enabled) {
-          await MediaSessionNative.setActionHandler(options, handler);
+          releaseAndroidLegacyActionCallback(options.action);
+          trackAndroidLegacyActionCallback(options.action, MediaSessionNative.setActionHandler(options, handler));
         } else {
+          releaseAndroidLegacyActionCallback(options.action);
           await MediaSessionNative.setActionHandler({ ...options, enabled: false });
         }
         return;

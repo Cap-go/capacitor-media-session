@@ -21,11 +21,15 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     private var actionTargetTokens: [String: Any] = [:]
     private var registeredActionEmitters: [String: () -> Void] = [:]
     private var remoteCommandIsEnabledSnapshot: [String: Bool] = [:]
+    private var remoteCommandIsEnabledOwnedTrue: Set<String> = []
     private var metadataRequestGeneration: UInt64 = 0
+    private var remoteCommandConfigurationGeneration: UInt64 = 0
 
     deinit {
         tearDownAllRemoteCommandTargets()
     }
+
+    internal var testingRemoteCommandRemoveTargetHandler: ((String) -> Void)?
 
     public override func removeAllListeners(_ call: CAPPluginCall) {
         let tearDown = {
@@ -141,8 +145,13 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         let enabled = call.getBool("enabled", true)
+        let configurationGeneration = remoteCommandConfigurationGeneration
 
         DispatchQueue.main.async {
+            guard configurationGeneration == self.remoteCommandConfigurationGeneration else {
+                call.resolve()
+                return
+            }
             let commandCenter = MPRemoteCommandCenter.shared()
 
             switch action {
@@ -281,15 +290,14 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         removeActionTarget(for: action, command: command)
         guard enabled else {
-            restoreRemoteCommandIsEnabled(for: action, command: command)
+            releaseOwnedRemoteCommandIsEnabled(for: action, command: command)
             return
         }
         registeredActionEmitters.removeValue(forKey: action)
-        snapshotRemoteCommandIsEnabledIfNeeded(for: action, command: command)
+        markRemoteCommandEnabledIfNeeded(for: action, command: command)
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
-        command.isEnabled = true
     }
 
     private func configureActionHandler(
@@ -300,7 +308,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         removeActionTarget(for: action, command: command)
         guard enabled else {
-            restoreRemoteCommandIsEnabled(for: action, command: command)
+            releaseOwnedRemoteCommandIsEnabled(for: action, command: command)
             return
         }
         registeredActionEmitters[action] = emit
@@ -308,31 +316,36 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             emit()
             return .success
         }
-        snapshotRemoteCommandIsEnabledIfNeeded(for: action, command: command)
+        markRemoteCommandEnabledIfNeeded(for: action, command: command)
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
-        command.isEnabled = true
     }
 
-    private func snapshotRemoteCommandIsEnabledIfNeeded(for action: String, command: MPRemoteCommand) {
+    private func markRemoteCommandEnabledIfNeeded(for action: String, command: MPRemoteCommand) {
         if remoteCommandIsEnabledSnapshot[action] == nil {
             remoteCommandIsEnabledSnapshot[action] = command.isEnabled
         }
+        if command.isEnabled == false {
+            command.isEnabled = true
+            remoteCommandIsEnabledOwnedTrue.insert(action)
+        }
     }
 
-    private func restoreRemoteCommandIsEnabled(for action: String, command: MPRemoteCommand) {
-        guard actionTargetTokens[action] == nil else {
+    private func releaseOwnedRemoteCommandIsEnabled(for action: String, command: MPRemoteCommand) {
+        _ = remoteCommandIsEnabledSnapshot.removeValue(forKey: action)
+        guard remoteCommandIsEnabledOwnedTrue.remove(action) != nil else {
             return
         }
-        if let snapshot = remoteCommandIsEnabledSnapshot.removeValue(forKey: action) {
-            command.isEnabled = snapshot
+        if command.isEnabled {
+            command.isEnabled = false
         }
     }
 
     private func removeActionTarget(for action: String, command: MPRemoteCommand) {
         if let token = actionTargetTokens.removeValue(forKey: action) {
             command.removeTarget(token)
+            testingRemoteCommandRemoveTargetHandler?(action)
             testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
         }
         registeredActionEmitters.removeValue(forKey: action)
@@ -362,6 +375,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func tearDownAllRemoteCommandTargets() {
+        remoteCommandConfigurationGeneration &+= 1
         let commandCenter = MPRemoteCommandCenter.shared()
         let registeredActions = Array(actionTargetTokens.keys)
         for action in registeredActions {
@@ -369,9 +383,9 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 continue
             }
             removeActionTarget(for: action, command: command)
-            restoreRemoteCommandIsEnabled(for: action, command: command)
         }
         remoteCommandIsEnabledSnapshot.removeAll()
+        remoteCommandIsEnabledOwnedTrue.removeAll()
         registeredActionEmitters.removeAll()
     }
 

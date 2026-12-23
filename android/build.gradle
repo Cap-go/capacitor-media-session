@@ -58,7 +58,7 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     testImplementation "org.robolectric:robolectric:4.15.1"
     // MediaMetadataStateTest needs Android Bitmap/types; bundled SDK avoids runtime download in CI.
-    testImplementation "org.robolectric:android-all-instrumented:14-robolectric-10818077-i6"
+    testImplementation "org.robolectric:android-all-instrumented:14-robolectric-10818077-i7"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
 }

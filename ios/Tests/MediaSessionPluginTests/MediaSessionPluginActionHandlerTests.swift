@@ -63,17 +63,56 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     }
 
     func testTeardownRemovesRemoteCommandTargets() {
+        var removeTargetInvocations = 0
+        plugin.testingRemoteCommandRemoveTargetHandler = { action in
+            XCTAssertEqual(action, "play")
+            removeTargetInvocations += 1
+        }
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.addedTargets.count, 1)
 
         plugin.testingTearDownAllRemoteCommandTargets()
 
+        XCTAssertEqual(removeTargetInvocations, 1)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.removedTargets.count, 1)
         XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
         plugin.testingInvokeRemoteCommand("play")
         XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testTeardownDoesNotDisableSharedPlayCommandAfterExternalEnable() {
+        let commandCenter = MPRemoteCommandCenter.shared()
+        commandCenter.playCommand.isEnabled = false
+
+        registerActionHandler(action: "play")
+        XCTAssertTrue(commandCenter.playCommand.isEnabled)
+
+        commandCenter.playCommand.isEnabled = true
+        plugin.testingTearDownAllRemoteCommandTargets()
+
+        XCTAssertTrue(commandCenter.playCommand.isEnabled)
+    }
+
+    func testQueuedRegistrationIsDroppedAfterTeardown() {
+        let settled = expectation(description: "setActionHandler after teardown")
+        let call = makePluginCall(
+            callbackId: "queued-play-registration",
+            methodName: "setActionHandler",
+            options: ["action": "play", "enabled": true],
+            success: { _, _ in
+                settled.fulfill()
+            },
+            error: { _ in
+                XCTFail("setActionHandler failed")
+                settled.fulfill()
+            }
+        )
+        plugin.setActionHandler(call)
+        plugin.testingTearDownAllRemoteCommandTargets()
+        wait(for: [settled], timeout: 5)
+        XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
     }
 
     func testBridgeResetRemoveAllListenersTearsDownRemoteTargets() {
