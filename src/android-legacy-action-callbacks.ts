@@ -6,10 +6,7 @@ type LegacyCallbackRelease = () => void | Promise<void>;
 const androidLegacyCallbackReleases = new Map<MediaSessionAction, LegacyCallbackRelease>();
 const androidLegacyRegistrationTurn = new Map<MediaSessionAction, Promise<void>>();
 
-export function runAndroidLegacyActionTurn(
-  action: MediaSessionAction,
-  work: () => Promise<void>,
-): Promise<void> {
+export function runAndroidLegacyActionTurn(action: MediaSessionAction, work: () => Promise<void>): Promise<void> {
   const previous = androidLegacyRegistrationTurn.get(action) ?? Promise.resolve();
   const next = previous.catch(() => undefined).then(work);
   androidLegacyRegistrationTurn.set(action, next);

@@ -1,7 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import { dispatchBridgeActionHandler, setBridgeActionHandler } from './action-handler-bridge';
-import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commit';
 import { androidUsesActionHandlerCallback, androidUsesActionHandlerListener } from './android-action-handler-mode';
 import {
   releaseAndroidLegacyActionCallback,
@@ -10,8 +9,11 @@ import {
 } from './android-legacy-action-callbacks';
 import type { ActionDetails, ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
 import {
-  clearLegacyIosNativeTargetRegistered,
+  legacyIosNativeNeedsReattachAfterDisable,
+  legacyIosNativeTargetIsActive,
+  legacyIosNativeTargetIsTracked,
   markLegacyIosNativeTargetRegistered,
+  markLegacyIosNativeTargetSuspended,
   shouldAttemptLegacyIosNativeTarget,
 } from './ios-legacy-action-handler';
 import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
@@ -19,6 +21,7 @@ import {
   nativeMediaSessionPluginIsLinked,
   nativeMediaSessionSupportsActionHandlerEnabled,
 } from './native-media-session-capabilities';
+import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commit';
 
 type NativeActionHandlerOptions = ActionHandlerOptions & {
   enabled?: boolean;
@@ -85,22 +88,28 @@ const MediaSession: MediaSessionPlugin = {
           return;
         }
         await ensureNativeActionListener();
-        if (!enabled) {
-          clearLegacyIosNativeTargetRegistered(options.action);
-        }
         if (await nativeMediaSessionSupportsActionHandlerEnabled(readDiagnosticState)) {
           await commitBridgeActionHandlerAfterNative(options.action, handler, () =>
             nativeSetActionHandlerPromise({ ...options, enabled }),
           );
           return;
         }
-        if (shouldAttemptLegacyIosNativeTarget(options.action, enabled)) {
+        if (!enabled) {
+          if (legacyIosNativeTargetIsActive(options.action) || legacyIosNativeTargetIsTracked(options.action)) {
+            await nativeSetActionHandlerPromise({ ...options, enabled: false });
+            markLegacyIosNativeTargetSuspended(options.action);
+          }
+          setBridgeActionHandler(options.action, handler);
+          return;
+        }
+        if (shouldAttemptLegacyIosNativeTarget(options.action, true)) {
           await nativeSetActionHandlerPromise({ action: options.action });
           markLegacyIosNativeTargetRegistered(options.action);
-          setBridgeActionHandler(options.action, handler);
-        } else if (!enabled) {
-          setBridgeActionHandler(options.action, handler);
+        } else if (legacyIosNativeNeedsReattachAfterDisable(options.action, true)) {
+          await nativeSetActionHandlerPromise({ action: options.action });
+          markLegacyIosNativeTargetRegistered(options.action);
         }
+        setBridgeActionHandler(options.action, handler);
       });
     }
 

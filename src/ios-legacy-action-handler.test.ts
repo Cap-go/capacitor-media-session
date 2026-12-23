@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  legacyIosNativeNeedsReattachAfterDisable,
   markLegacyIosNativeTargetRegistered,
+  markLegacyIosNativeTargetSuspended,
   resetLegacyIosNativeRegistrationForTesting,
   shouldAttemptLegacyIosNativeTarget,
   shouldRegisterLegacyIosNativeTarget,
@@ -24,6 +26,14 @@ describe('ios-legacy-action-handler', () => {
     expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(true);
     expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(false);
     expect(shouldRegisterLegacyIosNativeTarget('play', false)).toBe(false);
-    expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(true);
+    expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(false);
+  });
+
+  test('reattach needed after suspend on disable', () => {
+    resetLegacyIosNativeRegistrationForTesting();
+    markLegacyIosNativeTargetRegistered('play');
+    markLegacyIosNativeTargetSuspended('play');
+    expect(legacyIosNativeNeedsReattachAfterDisable('play', true)).toBe(true);
+    expect(shouldAttemptLegacyIosNativeTarget('play', true)).toBe(false);
   });
 });

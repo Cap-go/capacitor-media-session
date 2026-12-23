@@ -26,7 +26,7 @@ final class RecordingRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
     }
 
     func removeTarget(_ token: Any) {
-        removeTargetInvocations.append(token)
         production.removeTarget(token)
+        removeTargetInvocations.append(token)
     }
 }

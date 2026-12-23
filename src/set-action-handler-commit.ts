@@ -1,5 +1,5 @@
-import type { ActionHandler, MediaSessionAction } from './definitions';
 import { setBridgeActionHandler } from './action-handler-bridge';
+import type { ActionHandler, MediaSessionAction } from './definitions';
 
 export async function commitBridgeActionHandlerAfterNative(
   action: MediaSessionAction,

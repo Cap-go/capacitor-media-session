@@ -89,18 +89,15 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         _ = commandCenter
     }
 
-    func testTeardownUsesProductionRemoveTargetOnPlayCommand() {
-        let commandCenter = MPRemoteCommandCenter.shared()
-        let playCommand = commandCenter.playCommand
-        var recordingRemover: RecordingRemoteCommandTargetRemover!
-        plugin.testingRemoteCommandTargetRemoverFactory = { command in
-            recordingRemover = RecordingRemoteCommandTargetRemover(command: command)
-            return recordingRemover
-        }
+    func testTeardownRemovesTargetSoRemoteCommandFiresOnceAfterReRegister() {
         registerActionHandler(action: "play")
         plugin.testingTearDownAllRemoteCommandTargets()
-        XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
-        _ = playCommand
+        XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
+
+        registerActionHandler(action: "play")
+        plugin.testingInvokeRemoteCommand("play")
+        XCTAssertEqual(receivedActions.count, 1)
+        XCTAssertEqual(receivedActions.last?["action"] as? String, "play")
     }
 
     func testTeardownDoesNotDisableSharedPlayCommandAfterExternalEnable() {
@@ -117,12 +114,11 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     }
 
     func testQueuedRegistrationIsDroppedAfterTeardownBeforeMainBlockRuns() {
-        let enqueuedOnBridge = expectation(description: "setActionHandler enqueued")
-        let tearDownComplete = expectation(description: "tearDown complete")
-        let settled = expectation(description: "setActionHandler after teardown")
-        plugin.testingSetActionHandlerDidEnqueueHandler = {
+        let enqueuedOnBridge = expectation(description: "setActionHandler enqueued on background after main async scheduled")
+        let settled = expectation(description: "setActionHandler promise settled after stale generation drop")
+        plugin.testingSetActionHandlerDidEnqueueHandler = { [weak plugin] in
+            plugin?.testingTearDownAllRemoteCommandTargets()
             enqueuedOnBridge.fulfill()
-            self.wait(for: [tearDownComplete], timeout: 1)
         }
         let call = makePluginCall(
             callbackId: "queued-play-registration",
@@ -140,8 +136,6 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
             plugin?.setActionHandler(call)
         }
         wait(for: [enqueuedOnBridge], timeout: 1)
-        plugin.testingTearDownAllRemoteCommandTargets()
-        tearDownComplete.fulfill()
         drainMainQueue()
         wait(for: [settled], timeout: 1)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
