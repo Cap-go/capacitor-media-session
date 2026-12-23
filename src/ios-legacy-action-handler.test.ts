@@ -1,13 +1,29 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
+import type { MediaSessionAction } from './definitions';
 import {
-  legacyIosNativeNeedsReattachAfterDisable,
+  legacyIosNativeTargetIsActive,
+  legacyIosNativeTargetIsTracked,
   markLegacyIosNativeTargetRegistered,
   markLegacyIosNativeTargetSuspended,
   shouldAttemptLegacyIosNativeTarget,
-  shouldRegisterLegacyIosNativeTarget,
 } from './ios-legacy-action-handler';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
+
+function shouldRegisterLegacyIosNativeTarget(action: MediaSessionAction, enabled: boolean): boolean {
+  if (!enabled) {
+    return false;
+  }
+  if (legacyIosNativeTargetIsTracked(action)) {
+    return false;
+  }
+  markLegacyIosNativeTargetRegistered(action);
+  return true;
+}
+
+function legacyIosNativeNeedsReattachAfterDisable(action: MediaSessionAction, enabled: boolean): boolean {
+  return enabled && legacyIosNativeTargetIsTracked(action) && !legacyIosNativeTargetIsActive(action);
+}
 
 describe('ios-legacy-action-handler', () => {
   afterEach(() => {

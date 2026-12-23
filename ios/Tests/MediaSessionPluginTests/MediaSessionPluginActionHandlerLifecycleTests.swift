@@ -81,7 +81,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         XCTAssertEqual(try XCTUnwrap(receivedActions.last)["action"] as? String, "play")
     }
 
-    func testTeardownDoesNotDisableSharedPlayCommandAfterExternalEnable() {
+    func testTeardownRestoresDisabledPlayCommandAfterExternalEnable() {
         plugin.testingRemoteCommandForAction = nil
         let commandCenter = MPRemoteCommandCenter.shared()
         commandCenter.playCommand.isEnabled = false
@@ -92,7 +92,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         commandCenter.playCommand.isEnabled = true
         plugin.testingTearDownAllRemoteCommandTargets()
 
-        XCTAssertTrue(commandCenter.playCommand.isEnabled)
+        XCTAssertFalse(commandCenter.playCommand.isEnabled)
     }
 
     func testQueuedRegistrationIsDroppedAfterTeardownBeforeMainBlockRuns() {
@@ -104,7 +104,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
     }
 
     private func assertQueuedRegistrationDroppedAfterTeardown(tearDownBeforeMainApply: Bool) {
-        let enqueuedOnBridge = expectation(description: "setActionHandler enqueued on background after main async scheduled")
+        let enqueuedOnBridge = expectation(description: "setActionHandler enqueued before main apply")
         let settled = expectation(description: "setActionHandler promise settled after stale generation drop")
         plugin.testingSetActionHandlerDidEnqueueHandler = { [weak plugin] in
             if !tearDownBeforeMainApply {
@@ -129,7 +129,12 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
                 settled.fulfill()
             }
         )
-        DispatchQueue.global(qos: .userInitiated).async { [plugin] in
+        if tearDownBeforeMainApply {
+            DispatchQueue.global(qos: .userInitiated).async { [plugin] in
+                plugin.setActionHandler(call)
+            }
+        } else {
+            // Stay on main until both enqueue and teardown have completed.
             plugin.setActionHandler(call)
         }
         wait(for: [enqueuedOnBridge], timeout: 1)
@@ -140,6 +145,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
     }
 
     func testBridgeResetRemoveAllListenersTearsDownRemoteTargets() {
+        fakePauseCommand.isEnabled = false
         registerActionHandler(action: "pause")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("pause"))
         let call = makePluginCall(
@@ -153,10 +159,28 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         plugin.testingSimulateBridgeResetRemoveAllListeners(call)
 
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("pause"))
+        XCTAssertFalse(fakePauseCommand.isEnabled)
         XCTAssertEqual(fakePauseCommand.liveHandlerCount, 0)
         XCTAssertEqual(fakePauseCommand.removedTokens.count, 1)
         plugin.testingInvokeRemoteCommand("pause")
         XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testListenerAddedBeforeQueuedBridgeTeardownReceivesPlay() throws {
+        let reset = makePluginCall(
+            callbackId: "reset-before-listener",
+            methodName: "removeAllListeners",
+            options: [:],
+            success: { _, _ in },
+            error: { _ in XCTFail("removeAllListeners failed") }
+        )
+        // Run the bridge path in one main turn so queued teardown cannot overtake addListener.
+        plugin.resetListenersFromBridge(reset)
+        addActionHandlerListener()
+        registerActionHandler(action: "play")
+        fakePlayCommand.invokeRegisteredHandlers()
+        XCTAssertEqual(receivedActions.count, 1)
+        XCTAssertEqual(try XCTUnwrap(receivedActions.first)["action"] as? String, "play")
     }
 
     func testRegistrationImmediatelyAfterBackgroundResetInstallsTarget() {
@@ -170,7 +194,6 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         registerActionHandler(action: "play", afterBackgroundReset: reset)
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
-        addActionHandlerListener()
         fakePlayCommand.invokeRegisteredHandlers()
         XCTAssertEqual(receivedActions.count, 1)
     }
@@ -187,6 +210,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
     }
 
     func testBackgroundPluginReleaseRemovesRemoteTargetsOnMain() {
+        fakePlayCommand.isEnabled = false
         plugin.testingRemoteCommandForAction = nil
         var recordingRemover: RecordingRemoteCommandTargetRemover?
         RemoteCommandTargetTeardown.testingRemoverFactory = { command in
@@ -220,6 +244,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         drainMainQueue()
 
         XCTAssertEqual(recordingRemover?.removeTargetInvocations.count, 1)
+        XCTAssertFalse(fakePlayCommand.isEnabled)
     }
 
     func testUnregisterDoesNotDisableSharedPlayCommand() {
@@ -245,7 +270,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
-    func testUnregisterDoesNotDisableSharedPlayCommandAfterExternalEnable() {
+    func testUnregisterRestoresDisabledPlayCommandAfterExternalEnable() {
         plugin.testingRemoteCommandForAction = nil
         let playCommand = MPRemoteCommandCenter.shared().playCommand
         playCommand.isEnabled = false
@@ -255,6 +280,6 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
 
         playCommand.isEnabled = true
         removeActionHandler(action: "play")
-        XCTAssertTrue(playCommand.isEnabled)
+        XCTAssertFalse(playCommand.isEnabled)
     }
 }

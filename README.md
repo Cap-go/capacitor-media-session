@@ -87,10 +87,9 @@ npx cap sync
 
 Configure MediaSession in `capacitor.config` under `plugins.MediaSession`.
 
-| Prop                               | Type                        | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Default           |
-| ---------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| **`foregroundService`**            | <code>'' \| 'always'</code> | Android only. When `"always"`, the foreground media session service starts at plugin load and stays running. When omitted, the service starts only during playback.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |                   |
-| **`iosAutoConfigureAudioSession`** | <code>boolean</code>        | iOS only. When `true` (default), `setPlaybackState({ playbackState: 'playing' })` changes an audio session that is exactly `.soloAmbient` category, `.default` mode and no options to `.playback` before activating it, so audio keeps playing when the device locks or the Silent switch is on. iOS cannot tell an untouched session from one the app set to that exact default on purpose, so both are upgraded. Every other host-configured category, mode and options (for example `.ambient`, or `.playback` with `.mixWithOthers`) is never changed. Set to `false` to skip the upgrade entirely and keep `.soloAmbient` / `.default` / `[]`. Behaviour change: starting with the first release after 9.0.0 the upgrade is on by default. | <code>true</code> |
+| Prop                    | Type                        | Description                                                                                                                                                         |
+| ----------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`foregroundService`** | <code>'' \| 'always'</code> | Android only. When `"always"`, the foreground media session service starts at plugin load and stays running. When omitted, the service starts only during playback. |
 
 ### Examples
 
@@ -100,8 +99,7 @@ In `capacitor.config.json`:
 {
   "plugins": {
     "MediaSession": {
-      "foregroundService": "always",
-      "iosAutoConfigureAudioSession": false
+      "foregroundService": "always"
     }
   }
 }
@@ -118,7 +116,6 @@ const config: CapacitorConfig = {
   plugins: {
     MediaSession: {
       foregroundService: "always",
-      iosAutoConfigureAudioSession: false,
     },
   },
 };
@@ -127,10 +124,6 @@ export default config;
 ```
 
 </docgen-config>
-
-### Behaviour change: iOS audio session on `playing`
-
-Starting with the first release after 9.0.0, `setPlaybackState({ playbackState: 'playing' })` on iOS changes an audio session that is exactly `.soloAmbient` category, `.default` mode and no options to `.playback` before activating it. This covers an untouched session and also an app that set that exact default tuple on purpose, because iOS cannot tell them apart. Any other host-configured category, mode or options is never changed. To keep `.soloAmbient` / `.default` / `[]`, set `iosAutoConfigureAudioSession: false` (see [Configuration](#configuration)).
 
 <a id="migrating-from-v8-to-v9"></a>
 ## Migrating from v8 to v9
@@ -214,6 +207,12 @@ setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null) =
 
 Registers a handler for a media session action.
 Replaces any prior handler for the same action. Pass null to remove it.
+
+On iOS, the plugin leaves a command's enabled state alone if it was already enabled
+at first registration. Otherwise the plugin enables it and restores it to disabled
+on unregister, listener reset or plugin release. iOS cannot distinguish a later host
+enable from the plugin's own enable. Enable shared commands before registration
+to keep them enabled. The plugin removes only its own targets.
 
 | Param         | Type                                                                  |
 | ------------- | --------------------------------------------------------------------- |
@@ -321,6 +320,7 @@ Android diagnostics for integration tests. Other platforms return a zero guard c
 
 | Prop                                | Type                 | Description                                                                                  |
 | ----------------------------------- | -------------------- | -------------------------------------------------------------------------------------------- |
+| **`actionListenerGeneration`**      | <code>number</code>  | Changes when the native bridge clears its action listeners.                                  |
 | **`orphanMediaButtonGuardCount`**   | <code>number</code>  |                                                                                              |
 | **`setActionHandlerHonorsEnabled`** | <code>boolean</code> | True when native setActionHandler honors `enabled: false` (plugin builds that ship this PR). |
 

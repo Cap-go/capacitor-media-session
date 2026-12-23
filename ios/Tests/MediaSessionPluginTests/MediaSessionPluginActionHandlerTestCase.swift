@@ -62,7 +62,11 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
     }
 
     func addActionHandlerListener() {
-        let listenerCall = makePluginCall(
+        plugin.addListener(makeActionHandlerListener())
+    }
+
+    private func makeActionHandlerListener() -> CAPPluginCall {
+        makePluginCall(
             callbackId: "action-handler-test-listener",
             methodName: "addListener",
             options: ["eventName": "actionHandler"],
@@ -76,7 +80,6 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
                 XCTFail("actionHandler listener failed")
             }
         )
-        plugin.addListener(listenerCall)
     }
 
     func registerLegacyActionHandler(action: String) {
@@ -112,8 +115,10 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
             }
         )
         if let reset = reset {
+            let listener = makeActionHandlerListener()
             DispatchQueue.global(qos: .userInitiated).async { [plugin] in
                 plugin.removeAllListeners(reset)
+                plugin.addListener(listener)
                 plugin.setActionHandler(call)
             }
         } else {

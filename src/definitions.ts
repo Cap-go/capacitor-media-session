@@ -13,24 +13,6 @@ declare module '@capacitor/cli' {
        * @example "always"
        */
       foregroundService?: 'always' | '';
-      /**
-       * iOS only. When `true` (default), `setPlaybackState({ playbackState: 'playing' })`
-       * changes an audio session that is exactly `.soloAmbient` category, `.default` mode
-       * and no options to `.playback` before activating it, so audio keeps playing when the
-       * device locks or the Silent switch is on.
-       *
-       * iOS cannot tell an untouched session from one the app set to that exact default
-       * on purpose, so both are upgraded. Every other host-configured category, mode and
-       * options (for example `.ambient`, or `.playback` with `.mixWithOthers`) is never changed.
-       *
-       * Set to `false` to skip the upgrade entirely and keep `.soloAmbient` / `.default` / `[]`.
-       *
-       * Behaviour change: starting with the first release after 9.0.0 the upgrade is on by default.
-       *
-       * @default true
-       * @example false
-       */
-      iosAutoConfigureAudioSession?: boolean;
     };
   }
 }
@@ -75,6 +57,8 @@ export interface PositionStateOptions {
 }
 
 export interface DiagnosticState {
+  /** Changes when the native bridge clears its action listeners. */
+  actionListenerGeneration?: number;
   orphanMediaButtonGuardCount: number;
   /** True when native setActionHandler honors `enabled: false` (plugin builds that ship this PR). */
   setActionHandlerHonorsEnabled?: boolean;
@@ -93,6 +77,12 @@ export interface MediaSessionPlugin {
   /**
    * Registers a handler for a media session action.
    * Replaces any prior handler for the same action. Pass null to remove it.
+   *
+   * On iOS, the plugin leaves a command's enabled state alone if it was already enabled
+   * at first registration. Otherwise the plugin enables it and restores it to disabled
+   * on unregister, listener reset or plugin release. iOS cannot distinguish a later host
+   * enable from the plugin's own enable. Enable shared commands before registration
+   * to keep them enabled. The plugin removes only its own targets.
    */
   setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void>;
   /**

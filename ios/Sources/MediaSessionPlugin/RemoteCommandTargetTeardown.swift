@@ -2,7 +2,7 @@ import Foundation
 import MediaPlayer
 
 enum RemoteCommandTargetTeardown {
-    static func removeTokens(_ tokensByAction: [String: Any]) {
+    static func removeTokens(_ tokensByAction: [String: Any], managedActions: Set<String>) {
         let commandCenter = MPRemoteCommandCenter.shared()
         for (action, token) in tokensByAction {
             guard let command = remoteCommand(for: action, commandCenter: commandCenter) else {
@@ -14,6 +14,9 @@ enum RemoteCommandTargetTeardown {
             let remover = MPRemoteCommandTargetRemover(command: command)
             #endif
             remover.removeTarget(token)
+            if managedActions.contains(action) {
+                command.isEnabled = false
+            }
         }
     }
 

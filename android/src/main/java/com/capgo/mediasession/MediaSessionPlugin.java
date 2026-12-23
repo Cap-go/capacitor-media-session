@@ -42,6 +42,7 @@ public class MediaSessionPlugin extends Plugin {
     private double position = 0.0;
     private double playbackRate = 1.0;
 
+    private int actionListenerGeneration;
     private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
     private final Map<String, PluginCall> callbackActionHandlers = new ConcurrentHashMap<>();
 
@@ -362,6 +363,7 @@ public class MediaSessionPlugin extends Plugin {
     }
 
     private void clearAllActionHandlerState() {
+        actionListenerGeneration++;
         actionHandlers.clear();
         for (PluginCall callback : callbackActionHandlers.values()) {
             callback.release(getBridge());
@@ -427,6 +429,7 @@ public class MediaSessionPlugin extends Plugin {
             final JSObject ret = new JSObject();
             ret.put("orphanMediaButtonGuardCount", MediaSessionService.getOrphanMediaButtonGuardCount());
             ret.put("setActionHandlerHonorsEnabled", true);
+            ret.put("actionListenerGeneration", actionListenerGeneration);
             call.resolve(ret);
         } catch (final Exception e) {
             call.reject("Could not get diagnostic state", e);

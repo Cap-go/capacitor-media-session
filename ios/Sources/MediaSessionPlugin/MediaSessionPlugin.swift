@@ -1,4 +1,3 @@
-import AVFoundation
 import Capacitor
 import Foundation
 import MediaPlayer
@@ -19,6 +18,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     var nowPlayingInfo: [String: Any] = [:]
     var actionTargetTokens: [String: Any] = [:]
+    var commandsEnabledByPlugin: Set<String> = []
     var registeredActionEmitters: [String: () -> Void] = [:]
     var metadataRequestGeneration: UInt64 = 0
     private var remoteCommandConfigurationGeneration: UInt64 = 0
@@ -56,14 +56,15 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     deinit {
         let tokensByAction = actionTargetTokens
+        let managedActions = commandsEnabledByPlugin
         guard !tokensByAction.isEmpty else {
             return
         }
         if Thread.isMainThread {
-            RemoteCommandTargetTeardown.removeTokens(tokensByAction)
+            RemoteCommandTargetTeardown.removeTokens(tokensByAction, managedActions: managedActions)
         } else {
             DispatchQueue.main.async {
-                RemoteCommandTargetTeardown.removeTokens(tokensByAction)
+                RemoteCommandTargetTeardown.removeTokens(tokensByAction, managedActions: managedActions)
             }
         }
     }
@@ -75,14 +76,19 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             super.removeAllListeners(call)
             return
         }
+        resetListenersFromBridge(call)
+    }
+
+    func resetListenersFromBridge(_ call: CAPPluginCall) {
         // Publish the new generation and queue its reset before another registration can snapshot it.
         remoteCommandGenerationLock.lock()
-        defer { remoteCommandGenerationLock.unlock() }
         remoteCommandConfigurationGeneration &+= 1
         DispatchQueue.main.async {
             self.tearDownAllRemoteCommandTargets()
-            super.removeAllListeners(call)
         }
+        remoteCommandGenerationLock.unlock()
+        // Clear listeners on the serial bridge queue before the next addListener can run.
+        super.removeAllListeners(call)
     }
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).
@@ -146,7 +152,6 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             switch stateString {
             case "playing":
                 playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 1.0
-                self.configureAudioSessionForNowPlaying()
             case "paused":
                 playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
             default:
@@ -202,16 +207,9 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func getDiagnosticState(_ call: CAPPluginCall) {
         call.resolve([
             "orphanMediaButtonGuardCount": 0,
-            "setActionHandlerHonorsEnabled": true
+            "setActionHandlerHonorsEnabled": true,
+            "actionListenerGeneration": snapshotRemoteCommandGeneration()
         ])
-    }
-
-    fileprivate func configureAudioSessionForNowPlaying() {
-        let upgradeDefaultSession = getConfig().getBoolean("iosAutoConfigureAudioSession", true)
-        AudioSessionActivator.activateForNowPlaying(
-            AVAudioSession.sharedInstance(),
-            upgradeDefaultSession: upgradeDefaultSession
-        )
     }
 
     fileprivate func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {

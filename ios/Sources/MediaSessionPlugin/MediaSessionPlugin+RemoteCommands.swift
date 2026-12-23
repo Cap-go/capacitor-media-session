@@ -76,9 +76,8 @@ extension MediaSessionPlugin {
             removeActionTarget(for: action, command: command)
             return
         }
-        removeActionTarget(for: action, command: command)
-        registeredActionEmitters.removeValue(forKey: action)
-        command.isEnabled = true
+        enableCommandIfNeeded(command, action: action)
+        removeActionTarget(for: action, command: command, replacing: true)
         let token = command.registerTarget(handler: handler)
         actionTargetTokens[action] = token
         #if DEBUG
@@ -101,7 +100,7 @@ extension MediaSessionPlugin {
             return
         }
         registeredActionEmitters[action] = emit
-        command.isEnabled = true
+        enableCommandIfNeeded(command, action: action)
         if actionTargetTokens[action] != nil {
             return
         }
@@ -116,20 +115,28 @@ extension MediaSessionPlugin {
         #endif
     }
 
+    private func enableCommandIfNeeded(_ command: RemoteCommandRegistering, action: String) {
+        guard actionTargetTokens[action] == nil, !command.isEnabled else { return }
+        commandsEnabledByPlugin.insert(action)
+        command.isEnabled = true
+    }
+
     func detachRemoteCommandTarget(from command: RemoteCommandRegistering, token: Any, action: String) {
-        // The host can enable this shared command at any time. Only our token belongs to us.
         command.removeTarget(token)
         #if DEBUG
         testingRemoteCommandRemoveTargetHandler?(action)
         #endif
     }
 
-    func removeActionTarget(for action: String, command: RemoteCommandRegistering) {
+    func removeActionTarget(for action: String, command: RemoteCommandRegistering, replacing: Bool = false) {
         guard let token = actionTargetTokens.removeValue(forKey: action) else {
             registeredActionEmitters.removeValue(forKey: action)
             return
         }
         detachRemoteCommandTarget(from: command, token: token, action: action)
+        if !replacing, commandsEnabledByPlugin.remove(action) != nil {
+            command.isEnabled = false
+        }
         #if DEBUG
         testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
         #endif

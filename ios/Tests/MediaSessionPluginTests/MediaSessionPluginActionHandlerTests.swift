@@ -45,6 +45,51 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         XCTAssertEqual(try XCTUnwrap(receivedActions.last)["action"] as? String, "play")
     }
 
+    func testUnregisterRestoresDisabledPlayAfterReplacement() {
+        fakePlayCommand.isEnabled = false
+        registerActionHandler(action: "play")
+        registerActionHandler(action: "play")
+        XCTAssertTrue(fakePlayCommand.isEnabled)
+        removeActionHandler(action: "play")
+        XCTAssertFalse(fakePlayCommand.isEnabled)
+    }
+
+    func testTeardownRestoresDisabledPlay() {
+        fakePlayCommand.isEnabled = false
+        registerActionHandler(action: "play")
+        XCTAssertTrue(fakePlayCommand.isEnabled)
+        plugin.testingTearDownAllRemoteCommandTargets()
+        XCTAssertFalse(fakePlayCommand.isEnabled)
+    }
+
+    func testTeardownLeavesPreEnabledHostCommandAndTargetAlone() {
+        fakePlayCommand.isEnabled = true
+        var hostCalls = 0
+        _ = addSharedHostTarget(on: fakePlayCommand) { _ in
+            hostCalls += 1
+            return .success
+        }
+        let writes = fakePlayCommand.enabledWrites
+        registerActionHandler(action: "play")
+        plugin.testingTearDownAllRemoteCommandTargets()
+        XCTAssertEqual(fakePlayCommand.enabledWrites, writes)
+        XCTAssertTrue(fakePlayCommand.isEnabled)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
+        fakePlayCommand.invokeRegisteredHandlers()
+        XCTAssertEqual(hostCalls, 1)
+        XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testSeekToReplacementPreservesOriginalDisabledState() {
+        let command = MPRemoteCommandCenter.shared().changePlaybackPositionCommand
+        command.isEnabled = false
+        registerActionHandler(action: "seekto")
+        registerActionHandler(action: "seekto")
+        XCTAssertTrue(command.isEnabled)
+        removeActionHandler(action: "seekto")
+        XCTAssertFalse(command.isEnabled)
+    }
+
     func testDisableWithoutRegistrationDoesNotDisablePlayCommand() {
         plugin.testingRemoteCommandForAction = nil
         let commandCenter = MPRemoteCommandCenter.shared()

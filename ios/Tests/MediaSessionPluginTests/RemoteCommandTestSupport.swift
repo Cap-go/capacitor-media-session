@@ -6,9 +6,13 @@ import XCTest
 // MediaPlayer has no public API to enumerate or fire a command's targets.
 final class RecordingRemoteCommand: RemoteCommandRegistering {
     private let command: MPRemoteCommand
+    private(set) var enabledWrites = 0
     var isEnabled: Bool {
         get { command.isEnabled }
-        set { command.isEnabled = newValue }
+        set {
+            enabledWrites += 1
+            command.isEnabled = newValue
+        }
     }
     private var handlers: [ObjectIdentifier: (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus] = [:]
     private(set) var addedTokens: [Any] = []

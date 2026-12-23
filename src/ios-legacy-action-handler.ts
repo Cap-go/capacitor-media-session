@@ -30,19 +30,3 @@ export function shouldAttemptLegacyIosNativeTarget(action: MediaSessionAction, e
   }
   return !legacyIosNativeTargetIsActive(action) && !legacyIosNativeRegisteredActions.has(action);
 }
-
-/** @deprecated Use shouldAttemptLegacyIosNativeTarget + mark helpers */
-export function shouldRegisterLegacyIosNativeTarget(action: MediaSessionAction, enabled: boolean): boolean {
-  if (!enabled) {
-    return false;
-  }
-  if (legacyIosNativeRegisteredActions.has(action)) {
-    return false;
-  }
-  markLegacyIosNativeTargetRegistered(action);
-  return true;
-}
-
-export function legacyIosNativeNeedsReattachAfterDisable(action: MediaSessionAction, enabled: boolean): boolean {
-  return enabled && legacyIosNativeRegisteredActions.has(action) && !legacyIosNativeTargetIsActive(action);
-}
