@@ -1,49 +1,54 @@
 import Foundation
 import MediaPlayer
 
+struct RemoteCommandTarget {
+    let command: RemoteCommandRegistering
+    let token: Any
+}
+
+// Registration, removal and deferred deinit teardown all run on the main queue.
+enum RemoteCommandOwnership {
+    private static var owners: [ObjectIdentifier: (count: Int, wasEnabled: Bool)] = [:]
+
+    static func acquire(_ command: RemoteCommandRegistering) {
+        let key = ObjectIdentifier(command)
+        owners[key, default: (0, command.isEnabled)].count += 1
+        if !command.isEnabled {
+            command.isEnabled = true
+        }
+    }
+
+    static func release(_ command: RemoteCommandRegistering) {
+        let key = ObjectIdentifier(command)
+        guard var owner = owners[key] else { return }
+        owner.count -= 1
+        if owner.count > 0 {
+            owners[key] = owner
+            return
+        }
+        owners.removeValue(forKey: key)
+        if command.isEnabled != owner.wasEnabled {
+            command.isEnabled = owner.wasEnabled
+        }
+    }
+}
+
 enum RemoteCommandTargetTeardown {
-    static func removeTokens(_ tokensByAction: [String: Any], managedActions: Set<String>) {
-        let commandCenter = MPRemoteCommandCenter.shared()
-        for (action, token) in tokensByAction {
-            guard let command = remoteCommand(for: action, commandCenter: commandCenter) else {
-                continue
-            }
+    static func removeTokens(_ tokensByAction: [String: RemoteCommandTarget]) {
+        for target in tokensByAction.values {
+            let command = target.command
             #if DEBUG
-            let remover = testingRemoverFactory?(command) ?? MPRemoteCommandTargetRemover(command: command)
+            let remover = (command as? MPRemoteCommand).flatMap { testingRemoverFactory?($0) }
+                ?? MPRemoteCommandTargetRemover(command: command)
             #else
             let remover = MPRemoteCommandTargetRemover(command: command)
             #endif
-            remover.removeTarget(token)
-            if managedActions.contains(action) {
-                command.isEnabled = false
-            }
+            remover.removeTarget(target.token)
+            RemoteCommandOwnership.release(command)
         }
     }
 
     #if DEBUG
     internal static var testingRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
     #endif
-
-    private static func remoteCommand(for action: String, commandCenter: MPRemoteCommandCenter) -> MPRemoteCommand? {
-        switch action {
-        case "play":
-            return commandCenter.playCommand
-        case "pause":
-            return commandCenter.pauseCommand
-        case "nexttrack":
-            return commandCenter.nextTrackCommand
-        case "previoustrack":
-            return commandCenter.previousTrackCommand
-        case "seekforward":
-            return commandCenter.skipForwardCommand
-        case "seekbackward":
-            return commandCenter.skipBackwardCommand
-        case "stop":
-            return commandCenter.stopCommand
-        case "seekto":
-            return commandCenter.changePlaybackPositionCommand
-        default:
-            return nil
-        }
-    }
 }

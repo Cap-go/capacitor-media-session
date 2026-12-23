@@ -17,8 +17,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     var nowPlayingInfo: [String: Any] = [:]
-    var actionTargetTokens: [String: Any] = [:]
-    var commandsEnabledByPlugin: Set<String> = []
+    var actionTargetTokens: [String: RemoteCommandTarget] = [:]
     var registeredActionEmitters: [String: () -> Void] = [:]
     var metadataRequestGeneration: UInt64 = 0
     private var remoteCommandConfigurationGeneration: UInt64 = 0
@@ -56,15 +55,14 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     deinit {
         let tokensByAction = actionTargetTokens
-        let managedActions = commandsEnabledByPlugin
         guard !tokensByAction.isEmpty else {
             return
         }
         if Thread.isMainThread {
-            RemoteCommandTargetTeardown.removeTokens(tokensByAction, managedActions: managedActions)
+            RemoteCommandTargetTeardown.removeTokens(tokensByAction)
         } else {
             DispatchQueue.main.async {
-                RemoteCommandTargetTeardown.removeTokens(tokensByAction, managedActions: managedActions)
+                RemoteCommandTargetTeardown.removeTokens(tokensByAction)
             }
         }
     }
@@ -207,8 +205,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func getDiagnosticState(_ call: CAPPluginCall) {
         call.resolve([
             "orphanMediaButtonGuardCount": 0,
-            "setActionHandlerHonorsEnabled": true,
-            "actionListenerGeneration": snapshotRemoteCommandGeneration()
+            "setActionHandlerHonorsEnabled": true
         ])
     }
 

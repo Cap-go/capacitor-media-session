@@ -57,8 +57,6 @@ export interface PositionStateOptions {
 }
 
 export interface DiagnosticState {
-  /** Changes when the native bridge clears its action listeners. */
-  actionListenerGeneration?: number;
   orphanMediaButtonGuardCount: number;
   /** True when native setActionHandler honors `enabled: false` (plugin builds that ship this PR). */
   setActionHandlerHonorsEnabled?: boolean;
