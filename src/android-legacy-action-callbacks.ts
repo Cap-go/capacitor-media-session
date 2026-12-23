@@ -43,6 +43,14 @@ export function trackAndroidLegacyActionCallback(action: MediaSessionAction, cal
   androidLegacyCallbackIds.set(action, callbackId);
 }
 
+export async function trackAndroidLegacyActionCallbackFromRegistration(
+  action: MediaSessionAction,
+  registration: unknown,
+): Promise<void> {
+  const resolved = await Promise.resolve(registration as PromiseLike<unknown>);
+  trackAndroidLegacyActionCallback(action, resolved);
+}
+
 export function androidLegacyCallbackCountForTesting(): number {
   return androidLegacyCallbackIds.size;
 }

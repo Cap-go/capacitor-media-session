@@ -22,6 +22,8 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     private var registeredActionEmitters: [String: () -> Void] = [:]
     private var remoteCommandIsEnabledSnapshot: [String: Bool] = [:]
     private var remoteCommandIsEnabledOwnedTrue: Set<String> = []
+    private var remoteCommandIsEnabledAfterRegistration: [String: Bool] = [:]
+    private var remoteCommandIsEnabledAppliedByPlugin: [String: Bool] = [:]
     private var metadataRequestGeneration: UInt64 = 0
     private var remoteCommandConfigurationGeneration: UInt64 = 0
 
@@ -30,6 +32,8 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     internal var testingRemoteCommandRemoveTargetHandler: ((String) -> Void)?
+    internal var testingRemoteCommandRemoveTargetImpl: ((MPRemoteCommand, Any) -> Void)?
+    internal private(set) var testingRecordedProductionRemoveTargetCount: Int = 0
 
     public override func removeAllListeners(_ call: CAPPluginCall) {
         let tearDown = {
@@ -145,16 +149,28 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         let enabled = call.getBool("enabled", true)
-        let configurationGeneration = remoteCommandConfigurationGeneration
-
-        DispatchQueue.main.async {
-            guard configurationGeneration == self.remoteCommandConfigurationGeneration else {
+        let generationAtEnqueue: UInt64 = DispatchQueue.main.sync {
+            self.remoteCommandConfigurationGeneration
+        }
+        let apply = {
+            guard generationAtEnqueue == self.remoteCommandConfigurationGeneration else {
                 call.resolve()
                 return
             }
-            let commandCenter = MPRemoteCommandCenter.shared()
+            self.applySetActionHandler(call: call, action: action, enabled: enabled)
+            call.resolve()
+        }
+        if Thread.isMainThread {
+            apply()
+            return
+        }
+        DispatchQueue.main.async(execute: apply)
+    }
 
-            switch action {
+    private func applySetActionHandler(call: CAPPluginCall, action: String, enabled: Bool) {
+        let commandCenter = MPRemoteCommandCenter.shared()
+
+        switch action {
             case "play":
                 self.configureActionHandler(
                     action: action,
@@ -234,12 +250,8 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                         return .success
                     }
                 )
-            default:
-                call.reject("Unsupported action: \(action)")
-                return
-            }
-
-            call.resolve()
+        default:
+            call.reject("Unsupported action: \(action)")
         }
     }
 
@@ -288,16 +300,18 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         command: MPRemoteCommand,
         handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
     ) {
-        removeActionTarget(for: action, command: command)
         guard enabled else {
             releaseOwnedRemoteCommandIsEnabled(for: action, command: command)
+            removeActionTarget(for: action, command: command)
             return
         }
+        removeActionTarget(for: action, command: command)
         registeredActionEmitters.removeValue(forKey: action)
         markRemoteCommandEnabledIfNeeded(for: action, command: command)
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
+        recordRemoteCommandIsEnabledAfterRegistration(for: action, command: command)
     }
 
     private func configureActionHandler(
@@ -306,11 +320,12 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         command: MPRemoteCommand,
         emit: @escaping () -> Void
     ) {
-        removeActionTarget(for: action, command: command)
         guard enabled else {
             releaseOwnedRemoteCommandIsEnabled(for: action, command: command)
+            removeActionTarget(for: action, command: command)
             return
         }
+        removeActionTarget(for: action, command: command)
         registeredActionEmitters[action] = emit
         let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { _ in
             emit()
@@ -320,6 +335,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
+        recordRemoteCommandIsEnabledAfterRegistration(for: action, command: command)
     }
 
     private func markRemoteCommandEnabledIfNeeded(for action: String, command: MPRemoteCommand) {
@@ -329,26 +345,50 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         if command.isEnabled == false {
             command.isEnabled = true
             remoteCommandIsEnabledOwnedTrue.insert(action)
+            remoteCommandIsEnabledAppliedByPlugin[action] = true
         }
     }
 
+    private func recordRemoteCommandIsEnabledAfterRegistration(for action: String, command: MPRemoteCommand) {
+        remoteCommandIsEnabledAfterRegistration[action] = command.isEnabled
+    }
+
     private func releaseOwnedRemoteCommandIsEnabled(for action: String, command: MPRemoteCommand) {
-        _ = remoteCommandIsEnabledSnapshot.removeValue(forKey: action)
+        let snapshot = remoteCommandIsEnabledSnapshot.removeValue(forKey: action)
+        let afterRegistration = remoteCommandIsEnabledAfterRegistration.removeValue(forKey: action)
         guard remoteCommandIsEnabledOwnedTrue.remove(action) != nil else {
+            _ = remoteCommandIsEnabledAppliedByPlugin.removeValue(forKey: action)
             return
         }
-        if command.isEnabled {
-            command.isEnabled = false
+        guard let applied = remoteCommandIsEnabledAppliedByPlugin.removeValue(forKey: action) else {
+            return
         }
+        guard let snap = snapshot, snap == false else {
+            return
+        }
+        guard let whenRegistered = afterRegistration, command.isEnabled == whenRegistered, command.isEnabled == applied else {
+            return
+        }
+        command.isEnabled = snap
+    }
+
+    private func detachRemoteCommandTarget(from command: MPRemoteCommand, token: Any, action: String) {
+        if let removeImpl = testingRemoteCommandRemoveTargetImpl {
+            removeImpl(command, token)
+        } else {
+            command.removeTarget(token)
+            testingRecordedProductionRemoveTargetCount += 1
+        }
+        testingRemoteCommandRemoveTargetHandler?(action)
     }
 
     private func removeActionTarget(for action: String, command: MPRemoteCommand) {
         if let token = actionTargetTokens.removeValue(forKey: action) {
-            command.removeTarget(token)
-            testingRemoteCommandRemoveTargetHandler?(action)
+            detachRemoteCommandTarget(from: command, token: token, action: action)
             testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
         }
         registeredActionEmitters.removeValue(forKey: action)
+        remoteCommandIsEnabledAfterRegistration.removeValue(forKey: action)
     }
 
     private func remoteCommand(for action: String, commandCenter: MPRemoteCommandCenter) -> MPRemoteCommand? {
@@ -386,11 +426,17 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         remoteCommandIsEnabledSnapshot.removeAll()
         remoteCommandIsEnabledOwnedTrue.removeAll()
+        remoteCommandIsEnabledAfterRegistration.removeAll()
+        remoteCommandIsEnabledAppliedByPlugin.removeAll()
         registeredActionEmitters.removeAll()
     }
 
     internal func testingTearDownAllRemoteCommandTargets() {
         tearDownAllRemoteCommandTargets()
+    }
+
+    internal func testingResetProductionRemoveTargetCount() {
+        testingRecordedProductionRemoveTargetCount = 0
     }
 
     internal func testingSimulateBridgeResetRemoveAllListeners(_ call: CAPPluginCall) {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { getMediaSessionMethodRtype } from './android-action-handler-mode';
+import { getMediaSessionMethodRtype } from './native-plugin-headers';
 
 describe('android-action-handler-mode', () => {
   test('detects listener path when setActionHandlerListener is promise', () => {

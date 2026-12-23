@@ -16,6 +16,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         plugin = MediaSessionPlugin()
         targetSpy = MediaSessionPlugin.TestingRemoteCommandTargetSpy()
         plugin.testingRemoteCommandTargetSpy = targetSpy
+        plugin.testingResetProductionRemoveTargetCount()
         plugin.eventListeners = NSMutableDictionary()
         addActionHandlerListener()
     }
@@ -63,6 +64,9 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     }
 
     func testTeardownRemovesRemoteCommandTargets() {
+        plugin.testingRemoteCommandRemoveTargetImpl = { command, token in
+            command.removeTarget(token)
+        }
         var removeTargetInvocations = 0
         plugin.testingRemoteCommandRemoveTargetHandler = { action in
             XCTAssertEqual(action, "play")
@@ -75,11 +79,19 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         plugin.testingTearDownAllRemoteCommandTargets()
 
         XCTAssertEqual(removeTargetInvocations, 1)
+        XCTAssertEqual(plugin.testingRecordedProductionRemoveTargetCount, 0)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.removedTargets.count, 1)
         XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
         plugin.testingInvokeRemoteCommand("play")
         XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testTeardownUsesProductionRemoveTargetWhenSeamUnset() {
+        plugin.testingRemoteCommandRemoveTargetImpl = nil
+        registerActionHandler(action: "play")
+        plugin.testingTearDownAllRemoteCommandTargets()
+        XCTAssertEqual(plugin.testingRecordedProductionRemoveTargetCount, 1)
     }
 
     func testTeardownDoesNotDisableSharedPlayCommandAfterExternalEnable() {
@@ -109,9 +121,12 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
                 settled.fulfill()
             }
         )
-        plugin.setActionHandler(call)
+        DispatchQueue.global(qos: .userInitiated).async { [plugin] in
+            plugin?.setActionHandler(call)
+        }
         plugin.testingTearDownAllRemoteCommandTargets()
-        wait(for: [settled], timeout: 5)
+        drainMainQueue()
+        wait(for: [settled], timeout: 1)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
     }
 
@@ -210,6 +225,14 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         )
         plugin.setActionHandler(call)
         wait(for: [settled], timeout: 5)
+    }
+
+    private func drainMainQueue() {
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async {
+            drained.fulfill()
+        }
+        wait(for: [drained], timeout: 1)
     }
 
     private func makePluginCall(
