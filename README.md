@@ -1,6 +1,8 @@
-# @capgo/capacitor-media-session
+# Capacitor Media Session Plugin: Lock Screen and Notification Controls
 
-Show now-playing info and media controls on the lock screen, notification shade and control center for audio or video in your Capacitor app.
+<a id="capgocapacitor-media-session"></a>
+
+Show now-playing info and media controls on the lock screen, notification shade and control center for audio or video in your Capacitor app. Install `@capgo/capacitor-media-session` for this Capacitor media session plugin on iOS (Now Playing via MediaPlayer), Android (media session service with lock screen and notification media controls), and Web (browser Media Session API), in Ionic and plain Capacitor apps.
 
 <a href="https://capgo.app/?ref=plugin_media_session"><img src="https://capgo.app/readme-banner.svg?repo=Cap-go/capacitor-media-session" alt="Capgo - Build Capacitor apps with AI, ship updates instantly" /></a>
 
@@ -39,9 +41,10 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 
 ## Documentation
 
-The most complete doc is available here: https://capgo.app/docs/plugins/media-session/
+Read the full [Capacitor Media Session plugin documentation](https://capgo.app/docs/plugins/media-session/) and [getting started guide](https://capgo.app/docs/plugins/media-session/getting-started/) on the Capgo docs.
 
-## Compatibility
+<a id="compatibility"></a>
+## Capacitor version compatibility
 
 | Plugin version | Capacitor compatibility | Maintained |
 | -------------- | ----------------------- | ---------- |
@@ -53,20 +56,10 @@ The most complete doc is available here: https://capgo.app/docs/plugins/media-se
 
 > **Note:** The major version of this plugin follows the major version of Capacitor. Use the version that matches your Capacitor installation (e.g., plugin v9 for Capacitor 9). Only the latest major version is actively maintained.
 
-## Migrating from v8 to v9
+On Capacitor 8? See [Migrating from v8 to v9](#migrating-from-v8-to-v9).
 
-v9 of `@capgo/capacitor-media-session` targets Capacitor 9. Update Capacitor and this plugin together, then sync the native projects:
-
-```bash
-npm install @capacitor/core@^9.0.0 @capacitor/cli@^9.0.0 @capacitor/ios@^9.0.0 @capacitor/android@^9.0.0 @capgo/capacitor-media-session@^9.0.0
-npx cap sync
-```
-
-Capacitor 9 needs Node.js 24+, iOS 16+ (Xcode 27) and Android minSdk 26 / compileSdk 37. Follow the official [Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0) for the app side changes.
-
-No plugin API was removed: the JavaScript API of v9 is the same as v8.
-
-## Install
+<a id="install"></a>
+## Install the Capacitor Media Session plugin
 
 You can use our AI-Assisted Setup to install the plugin. Add the Capgo skills to your AI tool using the following command:
 
@@ -87,6 +80,20 @@ npm install @capgo/capacitor-media-session
 npx cap sync
 ```
 
+<a id="migrating-from-v8-to-v9"></a>
+## Migrating from v8 to v9
+
+v9 of `@capgo/capacitor-media-session` targets Capacitor 9. Update Capacitor and this plugin together, then sync the native projects:
+
+```bash
+npm install @capacitor/core@^9.0.0 @capacitor/cli@^9.0.0 @capacitor/ios@^9.0.0 @capacitor/android@^9.0.0 @capgo/capacitor-media-session@^9.0.0
+npx cap sync
+```
+
+Capacitor 9 needs Node.js 24+, iOS 16+ (Xcode 27) and Android minSdk 26 / compileSdk 37. Follow the official [Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0) for the app side changes.
+
+No plugin API was removed: the JavaScript API of v9 is the same as v8.
+
 <!-- capgo-related-plugins:start -->
 ## Related Capgo Plugins
 
@@ -97,7 +104,8 @@ This plugin is a focused, lightweight package. If you need a broader native feat
 - [`@capgo/capacitor-native-audio`](https://github.com/Cap-go/capacitor-native-audio) ([docs](https://capgo.app/docs/plugins/native-audio/)) — Need more than OS lockscreen, Control Center, and Android notification media controls, metadata, and playback position state? `@capgo/capacitor-native-audio` includes this plus Full native audio playback engine, asset preloading, queue management, and audio routing.
 <!-- capgo-related-plugins:end -->
 
-## API
+<a id="api"></a>
+## Capacitor Media Session plugin API
 
 <docgen-index>
 
