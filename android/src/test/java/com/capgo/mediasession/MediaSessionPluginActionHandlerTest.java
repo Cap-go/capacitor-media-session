@@ -5,12 +5,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.getcapacitor.JSObject;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
-import org.robolectric.annotation.Config;
 
-@RunWith(RobolectricTestRunner.class)
-@Config(manifest = Config.NONE, sdk = 34)
 public class MediaSessionPluginActionHandlerTest {
 
     @Test
