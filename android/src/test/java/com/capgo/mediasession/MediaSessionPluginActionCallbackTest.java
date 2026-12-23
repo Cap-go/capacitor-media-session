@@ -33,8 +33,16 @@ public class MediaSessionPluginActionCallbackTest {
     @Test
     public void actionCallback_doesNotNotifyWhenHandlerRemoved() {
         NotifyingMediaSessionPlugin plugin = new NotifyingMediaSessionPlugin();
-        plugin.setActionHandlerListenerForTesting("pause", true);
-        plugin.setActionHandlerListenerForTesting("pause", false);
+
+        JSObject enable = new JSObject();
+        enable.put("action", "pause");
+        enable.put("enabled", true);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(enable));
+
+        JSObject disable = new JSObject();
+        disable.put("action", "pause");
+        disable.put("enabled", false);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(disable));
 
         assertFalse(plugin.hasActionHandler("pause"));
         plugin.actionCallback("pause", new JSObject());

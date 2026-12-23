@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 
 import {
   legacyIosNativeNeedsReattachAfterDisable,
@@ -10,6 +10,10 @@ import {
 } from './ios-legacy-action-handler';
 
 describe('ios-legacy-action-handler', () => {
+  afterEach(() => {
+    resetLegacyIosNativeRegistrationForTesting();
+  });
+
   test('shouldAttempt stays true until mark after native success', () => {
     resetLegacyIosNativeRegistrationForTesting();
 

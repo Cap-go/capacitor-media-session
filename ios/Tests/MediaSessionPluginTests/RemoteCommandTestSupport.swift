@@ -1,4 +1,5 @@
 import MediaPlayer
+import XCTest
 @testable import MediaSessionPlugin
 
 final class RecordingRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
@@ -16,20 +17,38 @@ final class RecordingRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
 }
 
 enum RemoteCommandTestSupport {
-  /// Invokes handlers attached to the command the same way MediaPlayer does internally.
-  static func invokeHandlers(on command: MPRemoteCommand, event: NSObject = NSObject()) {
-      guard command.isEnabled else {
-          return
-      }
-      let selector = NSSelectorFromString("invokeCommandWithEvent:")
-      guard command.responds(to: selector) else {
-          return
-      }
-      _ = command.perform(selector, with: event)
-  }
+    static func attachedTargetCount(on command: MPRemoteCommand) -> Int {
+        (command.value(forKey: "targets") as? [Any])?.count ?? -1
+    }
 
-  static func playCommandAttachedTargetCount() -> Int {
-      let command = MPRemoteCommandCenter.shared().playCommand
-      return (command.value(forKey: "targets") as? [Any])?.count ?? -1
-  }
+    @discardableResult
+    static func invokeHandlers(on command: MPRemoteCommand, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard command.isEnabled else {
+            XCTFail("MPRemoteCommand.isEnabled is false; cannot invoke handlers", file: file, line: line)
+            return false
+        }
+        let dummyEvent = NSObject()
+        let commandSelectors = ["invokeCommandWithEvent:", "invokeWithEvent:"]
+        for name in commandSelectors {
+            let selector = NSSelectorFromString(name)
+            if command.responds(to: selector) {
+                _ = command.perform(selector, with: dummyEvent)
+                return true
+            }
+        }
+        if let targets = command.value(forKey: "targets") as? [NSObject] {
+            let targetSelectors = ["invokeWithEvent:", "performWithEvent:", "invokeCommandWithEvent:"]
+            for target in targets {
+                for name in targetSelectors {
+                    let selector = NSSelectorFromString(name)
+                    if target.responds(to: selector) {
+                        _ = target.perform(selector, with: dummyEvent)
+                        return true
+                    }
+                }
+            }
+        }
+        XCTFail("No invocable MPRemoteCommand handler entry point on this runtime", file: file, line: line)
+        return false
+    }
 }

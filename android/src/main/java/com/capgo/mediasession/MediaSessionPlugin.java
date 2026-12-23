@@ -377,18 +377,6 @@ public class MediaSessionPlugin extends Plugin {
         return Boolean.TRUE.equals(actionHandlers.get(action));
     }
 
-    void setActionHandlerForTesting(String action, boolean enabled) {
-        if (enabled) {
-            actionHandlers.put(action, Boolean.TRUE);
-        } else {
-            actionHandlers.remove(action);
-        }
-    }
-
-    void setActionHandlerListenerForTesting(String action, boolean enabled) {
-        setActionHandlerForTesting(action, enabled);
-    }
-
     public void actionCallback(String action) {
         actionCallback(action, new JSObject());
     }

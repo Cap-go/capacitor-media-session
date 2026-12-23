@@ -128,11 +128,8 @@ extension MediaSessionPlugin {
         handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
     ) {
         guard enabled else {
-            let hadToken = actionTargetTokens[action] != nil
             removeActionTarget(for: action, command: command)
-            if hadToken {
-                command.isEnabled = false
-            }
+            disableRemoteCommandIfNoTargetsRemain(command)
             return
         }
         removeActionTarget(for: action, command: command)
@@ -152,11 +149,8 @@ extension MediaSessionPlugin {
         emit: @escaping () -> Void
     ) {
         guard enabled else {
-            let hadToken = actionTargetTokens[action] != nil
             removeActionTarget(for: action, command: command)
-            if hadToken {
-                command.isEnabled = false
-            }
+            disableRemoteCommandIfNoTargetsRemain(command)
             return
         }
         registeredActionEmitters[action] = emit
@@ -180,6 +174,17 @@ extension MediaSessionPlugin {
         if command.isEnabled == false {
             command.isEnabled = true
         }
+    }
+
+    func disableRemoteCommandIfNoTargetsRemain(_ command: MPRemoteCommand) {
+        guard attachedTargetCount(on: command) == 0 else {
+            return
+        }
+        command.isEnabled = false
+    }
+
+    func attachedTargetCount(on command: MPRemoteCommand) -> Int {
+        (command.value(forKey: "targets") as? [Any])?.count ?? 0
     }
 
     func detachRemoteCommandTarget(from command: MPRemoteCommand, token: Any, action: String) {
@@ -234,6 +239,7 @@ extension MediaSessionPlugin {
                 continue
             }
             removeActionTarget(for: action, command: command)
+            disableRemoteCommandIfNoTargetsRemain(command)
         }
         registeredActionEmitters.removeAll()
     }
