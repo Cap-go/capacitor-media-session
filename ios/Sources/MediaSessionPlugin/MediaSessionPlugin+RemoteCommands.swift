@@ -13,7 +13,9 @@ extension MediaSessionPlugin {
         let enabled = call.getBool("enabled") ?? true
         let generationAtEnqueue = snapshotRemoteCommandGeneration()
         DispatchQueue.main.async {
+            #if DEBUG
             self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)
+            #endif
             guard generationAtEnqueue == self.remoteCommandConfigurationGeneration else {
                 call.resolve()
                 return
@@ -23,7 +25,9 @@ extension MediaSessionPlugin {
             }
             call.resolve()
         }
+        #if DEBUG
         testingSetActionHandlerDidEnqueueHandler?()
+        #endif
     }
 
     @discardableResult
@@ -124,8 +128,11 @@ extension MediaSessionPlugin {
         handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
     ) {
         guard enabled else {
+            let hadToken = actionTargetTokens[action] != nil
             removeActionTarget(for: action, command: command)
-            command.isEnabled = false
+            if hadToken {
+                command.isEnabled = false
+            }
             return
         }
         removeActionTarget(for: action, command: command)
@@ -133,7 +140,9 @@ extension MediaSessionPlugin {
         markRemoteCommandEnabledIfNeeded(for: action, command: command)
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
+        #if DEBUG
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
+        #endif
     }
 
     func configureActionHandler(
@@ -143,8 +152,11 @@ extension MediaSessionPlugin {
         emit: @escaping () -> Void
     ) {
         guard enabled else {
+            let hadToken = actionTargetTokens[action] != nil
             removeActionTarget(for: action, command: command)
-            command.isEnabled = false
+            if hadToken {
+                command.isEnabled = false
+            }
             return
         }
         registeredActionEmitters[action] = emit
@@ -152,15 +164,16 @@ extension MediaSessionPlugin {
             markRemoteCommandEnabledIfNeeded(for: action, command: command)
             return
         }
-        removeActionTarget(for: action, command: command)
+        markRemoteCommandEnabledIfNeeded(for: action, command: command)
         let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { [weak self] _ in
             self?.registeredActionEmitters[action]?()
             return .success
         }
-        markRemoteCommandEnabledIfNeeded(for: action, command: command)
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
+        #if DEBUG
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
+        #endif
     }
 
     func markRemoteCommandEnabledIfNeeded(for action: String, command: MPRemoteCommand) {
@@ -172,7 +185,9 @@ extension MediaSessionPlugin {
     func detachRemoteCommandTarget(from command: MPRemoteCommand, token: Any, action: String) {
         let remover = remoteCommandTargetRemover(for: command)
         remover.removeTarget(token)
+        #if DEBUG
         testingRemoteCommandRemoveTargetHandler?(action)
+        #endif
     }
 
     func removeActionTarget(for action: String, command: MPRemoteCommand) {
@@ -181,7 +196,9 @@ extension MediaSessionPlugin {
             return
         }
         detachRemoteCommandTarget(from: command, token: token, action: action)
+        #if DEBUG
         testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
+        #endif
         registeredActionEmitters.removeValue(forKey: action)
     }
 

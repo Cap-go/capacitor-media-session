@@ -1,10 +1,9 @@
 import { setBridgeActionHandler } from './action-handler-bridge';
 import type { ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
 import {
-  legacyIosNativeNeedsReattachAfterDisable,
-  legacyIosNativeTargetIsActive,
   legacyIosNativeTargetIsTracked,
   markLegacyIosNativeTargetRegistered,
+  markLegacyIosNativeTargetResumed,
   markLegacyIosNativeTargetSuspended,
   shouldAttemptLegacyIosNativeTarget,
 } from './ios-legacy-action-handler';
@@ -21,8 +20,7 @@ export async function applyIosLinkedLegacySetActionHandler(
 ): Promise<void> {
   const enabled = handler != null;
   if (!enabled) {
-    if (legacyIosNativeTargetIsActive(options.action) || legacyIosNativeTargetIsTracked(options.action)) {
-      await native({ ...options, enabled: false });
+    if (legacyIosNativeTargetIsTracked(options.action)) {
       markLegacyIosNativeTargetSuspended(options.action);
     }
     setBridgeActionHandler(options.action, handler);
@@ -31,9 +29,8 @@ export async function applyIosLinkedLegacySetActionHandler(
   if (shouldAttemptLegacyIosNativeTarget(options.action, true)) {
     await native({ action: options.action });
     markLegacyIosNativeTargetRegistered(options.action);
-  } else if (legacyIosNativeNeedsReattachAfterDisable(options.action, true)) {
-    await native({ action: options.action });
-    markLegacyIosNativeTargetRegistered(options.action);
+  } else if (legacyIosNativeTargetIsTracked(options.action)) {
+    markLegacyIosNativeTargetResumed(options.action);
   }
   setBridgeActionHandler(options.action, handler);
 }

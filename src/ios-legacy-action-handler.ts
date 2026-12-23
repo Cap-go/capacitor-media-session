@@ -27,6 +27,12 @@ export function markLegacyIosNativeTargetSuspended(action: MediaSessionAction): 
   legacyIosNativeTargetActive.delete(action);
 }
 
+export function markLegacyIosNativeTargetResumed(action: MediaSessionAction): void {
+  if (legacyIosNativeRegisteredActions.has(action)) {
+    legacyIosNativeTargetActive.add(action);
+  }
+}
+
 export function shouldAttemptLegacyIosNativeTarget(action: MediaSessionAction, enabled: boolean): boolean {
   if (!enabled) {
     return false;

@@ -18,7 +18,6 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         plugin.testingRemoteCommandTargetSpy = targetSpy
         plugin.testingRemoteCommandTargetRemoverFactory = nil
         RemoteCommandTargetTeardown.testingRemoverFactory = nil
-        RemoteCommandTargetRemovalTelemetry.resetProductionRemoveTargetCountForTesting()
         plugin.eventListeners = NSMutableDictionary()
         addActionHandlerListener()
     }
@@ -27,6 +26,14 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         RemoteCommandTargetTeardown.testingRemoverFactory = nil
         plugin.testingRemoteCommandTargetRemoverFactory = nil
         super.tearDown()
+    }
+
+    func testInitialRegistrationDeliversViaSharedPlayCommand() {
+        registerActionHandler(action: "play")
+        XCTAssertEqual(receivedActions.count, 0)
+        RemoteCommandTestSupport.invokeHandlers(on: MPRemoteCommandCenter.shared().playCommand)
+        XCTAssertEqual(receivedActions.count, 1)
+        XCTAssertEqual(XCTUnwrap(receivedActions.last)?["action"] as? String, "play")
     }
 
     func testPlayAndPauseRemoteCommandsReachActionHandlerListener() {
@@ -39,13 +46,14 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         plugin.testingInvokeRemoteCommand("pause")
 
         XCTAssertEqual(receivedActions.count, 2)
-        XCTAssertEqual(receivedActions[0]["action"] as? String, "play")
+        XCTAssertEqual(XCTUnwrap(receivedActions.first)?["action"] as? String, "play")
         XCTAssertEqual(receivedActions[1]["action"] as? String, "pause")
     }
 
     func testReplacedHandlerIsTheOnlyOneThatFires() {
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+        let afterFirstRegistration = receivedActions.count
         XCTAssertEqual(targetSpy.addedTargets.count, 1)
 
         registerActionHandler(action: "play")
@@ -54,11 +62,11 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         XCTAssertEqual(targetSpy.removedTargets.count, 0)
         XCTAssertEqual(plugin.testingNetAddedPlayRemoteTargets(spy: targetSpy), 1)
 
-        receivedActions = []
         plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
 
+        XCTAssertEqual(afterFirstRegistration, 0)
         XCTAssertEqual(receivedActions.count, 1)
-        XCTAssertEqual(receivedActions.last?["action"] as? String, "play")
+        XCTAssertEqual(XCTUnwrap(receivedActions.last)?["action"] as? String, "play")
     }
 
     func testDisableWithoutRegistrationDoesNotDisablePlayCommand() {
@@ -90,7 +98,6 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
 
         XCTAssertEqual(removeTargetInvocations, 1)
         XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
-        XCTAssertEqual(RemoteCommandTargetRemovalTelemetry.productionRemoveTargetCount, 1)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.removedTargets.count, 1)
         XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
@@ -98,23 +105,28 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
-    func testTeardownUsesProductionRemoveTargetOnPlayCommand() {
-        plugin.testingRemoteCommandTargetRemoverFactory = nil
+    func testTeardownPreventsPlayCommandDeliveryThroughSharedCenter() {
+        let playCommand = MPRemoteCommandCenter.shared().playCommand
         registerActionHandler(action: "play")
+        let baseline = receivedActions.count
+        RemoteCommandTestSupport.invokeHandlers(on: playCommand)
+        XCTAssertEqual(receivedActions.count, baseline + 1)
+
         plugin.testingTearDownAllRemoteCommandTargets()
-        XCTAssertEqual(RemoteCommandTargetRemovalTelemetry.productionRemoveTargetCount, 1)
+        let afterTeardown = receivedActions.count
+        RemoteCommandTestSupport.invokeHandlers(on: playCommand)
+        XCTAssertEqual(receivedActions.count, afterTeardown)
     }
 
     func testTeardownRemovesTargetSoRemoteCommandFiresOnceAfterReRegister() {
         registerActionHandler(action: "play")
         plugin.testingTearDownAllRemoteCommandTargets()
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
-        XCTAssertEqual(RemoteCommandTargetRemovalTelemetry.productionRemoveTargetCount, 1)
 
         registerActionHandler(action: "play")
         plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
         XCTAssertEqual(receivedActions.count, 1)
-        XCTAssertEqual(receivedActions.last?["action"] as? String, "play")
+        XCTAssertEqual(XCTUnwrap(receivedActions.last)?["action"] as? String, "play")
         XCTAssertEqual(plugin.testingNetAddedPlayRemoteTargets(spy: targetSpy), 1)
     }
 
@@ -242,7 +254,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         wait(for: [released], timeout: 1)
         drainMainQueue()
 
-        XCTAssertEqual(RemoteCommandTargetRemovalTelemetry.productionRemoveTargetCount, 1)
+        XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
         _ = playCommand
     }
 
@@ -325,7 +337,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
             }
         )
         plugin.setActionHandler(call)
-        wait(for: [settled], timeout: 5)
+        wait(for: [settled], timeout: 1)
     }
 
     private func registerActionHandler(action: String) {
@@ -343,7 +355,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
             }
         )
         plugin.setActionHandler(call)
-        wait(for: [settled], timeout: 5)
+        wait(for: [settled], timeout: 1)
     }
 
     private func removeActionHandler(action: String) {
@@ -361,7 +373,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
             }
         )
         plugin.setActionHandler(call)
-        wait(for: [settled], timeout: 5)
+        wait(for: [settled], timeout: 1)
     }
 
     private func drainMainQueue() {

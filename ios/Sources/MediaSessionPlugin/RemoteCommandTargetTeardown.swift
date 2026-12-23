@@ -2,18 +2,24 @@ import Foundation
 import MediaPlayer
 
 enum RemoteCommandTargetTeardown {
-    internal static var testingRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
-
     static func removeTokens(_ tokensByAction: [String: Any]) {
         let commandCenter = MPRemoteCommandCenter.shared()
         for (action, token) in tokensByAction {
             guard let command = remoteCommand(for: action, commandCenter: commandCenter) else {
                 continue
             }
+            #if DEBUG
             let remover = testingRemoverFactory?(command) ?? MPRemoteCommandTargetRemover(command: command)
+            #else
+            let remover = MPRemoteCommandTargetRemover(command: command)
+            #endif
             remover.removeTarget(token)
         }
     }
+
+    #if DEBUG
+    internal static var testingRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
+    #endif
 
     private static func remoteCommand(for action: String, commandCenter: MPRemoteCommandCenter) -> MPRemoteCommand? {
         switch action {

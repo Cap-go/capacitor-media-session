@@ -1,6 +1,7 @@
 import Capacitor
 import Foundation
 
+#if DEBUG
 extension MediaSessionPlugin {
     final class TestingRemoteCommandTargetSpy {
         private(set) var addedTargets: [(action: String, token: Any)] = []
@@ -41,3 +42,4 @@ extension MediaSessionPlugin {
         return adds - removes
     }
 }
+#endif

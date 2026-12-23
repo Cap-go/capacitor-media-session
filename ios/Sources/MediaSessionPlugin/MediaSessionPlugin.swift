@@ -24,11 +24,13 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     var remoteCommandConfigurationGeneration: UInt64 = 0
     private let remoteCommandGenerationLock = NSLock()
 
+    #if DEBUG
     internal var testingRemoteCommandRemoveTargetHandler: ((String) -> Void)?
     internal var testingRemoteCommandTargetRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
     internal var testingWillApplySetActionHandlerOnMain: ((UInt64) -> Void)?
+    #endif
 
     func snapshotRemoteCommandGeneration() -> UInt64 {
         remoteCommandGenerationLock.lock()
@@ -43,9 +45,11 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     func remoteCommandTargetRemover(for command: MPRemoteCommand) -> RemoteCommandTargetRemoving {
+        #if DEBUG
         if let factory = testingRemoteCommandTargetRemoverFactory {
             return factory(command)
         }
+        #endif
         return MPRemoteCommandTargetRemover(command: command)
     }
 

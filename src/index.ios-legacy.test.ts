@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 
 import { clearBridgeActionHandlers, peekBridgeActionHandler } from './action-handler-bridge';
-import { resetLegacyIosNativeRegistrationForTesting } from './ios-legacy-action-handler';
+import { legacyIosNativeTargetIsActive, resetLegacyIosNativeRegistrationForTesting } from './ios-legacy-action-handler';
 import { resetIosSetActionHandlerTurnForTesting } from './ios-set-action-handler-turn';
 import { resetNativeMediaSessionCapabilityCacheForTesting } from './native-media-session-capabilities';
 import type { PluginHeader } from './native-plugin-headers';
@@ -60,9 +60,11 @@ describe('MediaSession index iOS legacy path', () => {
     await MediaSession.setActionHandler({ action: 'play' }, handlerA);
     await MediaSession.setActionHandler({ action: 'play' }, handlerB);
     await MediaSession.setActionHandler({ action: 'play' }, null);
+    expect(legacyIosNativeTargetIsActive('play')).toBe(false);
     await MediaSession.setActionHandler({ action: 'play' }, handlerB);
+    expect(legacyIosNativeTargetIsActive('play')).toBe(true);
 
-    expect(nativeCalls).toEqual([{ action: 'play' }, { action: 'play', enabled: false }, { action: 'play' }]);
+    expect(nativeCalls).toEqual([{ action: 'play' }]);
     expect(peekBridgeActionHandler('play')).toBe(handlerB);
     handlerB({ action: 'play' });
     expect(handlerA).not.toHaveBeenCalled();
