@@ -109,3 +109,58 @@ test('a failed native registration after reset does not prevent the next deliver
   handlers.forEach((handler) => handler({ action: 'play' }));
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
+
+test('a reset during registration replaces the stale listener and checks the replacement', async () => {
+  const { native, handlers } = makeNativeListener();
+  const dispatch = mock(() => undefined);
+  await ensureNativeActionListenerWithDispatch(native, dispatch, native.register);
+  const register = mock(native.register).mockImplementationOnce(() => {
+    native.removeAllListeners();
+    return native.register();
+  });
+  await ensureNativeActionListenerWithDispatch(native, dispatch, register);
+  expect(register).toHaveBeenCalledTimes(2);
+  expect(handlers.size).toBe(1);
+  handlers.forEach((handler) => handler({ action: 'play' }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
+
+test('repeated resets reject the invalidated replacement without looping', async () => {
+  const { native } = makeNativeListener();
+  const register = mock(async () => native.removeAllListeners());
+  await expect(ensureNativeActionListenerWithDispatch(native, () => undefined, register)).rejects.toThrow('reset');
+  expect(register).toHaveBeenCalledTimes(2);
+});
+
+test('five native resets release saved callbacks and stale generations leave the latest listener intact', async () => {
+  const { native, handlers } = makeNativeListener();
+  const dispatch = mock(() => undefined);
+  const register = () => ensureNativeActionListenerWithDispatch(native, dispatch, native.register);
+  const reset = (generation: number) =>
+    globalThis.dispatchEvent(Object.assign(new Event('capgoMediaSessionListenersRemoved'), { generation }));
+  await register();
+  for (let i = 1; i <= 5; i++) {
+    reset(i);
+    await register();
+  }
+  expect(native.addListener).toHaveBeenCalledTimes(6);
+  expect(handlers.size).toBe(1);
+  reset(4);
+  reset(5);
+  await register();
+  expect(native.addListener).toHaveBeenCalledTimes(6);
+  handlers.forEach((handler) => handler({ action: 'play' }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
+
+test('reset before addListener settles skips registration on the stale subscription', async () => {
+  const { native, handlers } = makeNativeListener();
+  const dispatch = mock(() => undefined);
+  const pending = ensureNativeActionListenerWithDispatch(native, dispatch, native.register);
+  native.removeAllListeners();
+  await pending;
+  expect(native.addListener).toHaveBeenCalledTimes(2);
+  expect(native.register).toHaveBeenCalledTimes(1);
+  handlers.forEach((handler) => handler({ action: 'play' }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});

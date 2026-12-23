@@ -1,9 +1,59 @@
+import Capacitor
 import MediaPlayer
 import XCTest
 @testable import MediaSessionPlugin
 
 @MainActor
 final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandlerTestCase {
+    func testResetSignalsGenerationOnlyWhenListenerRemoved() {
+        let bridge = RecordingBridge()
+        plugin.bridge = bridge
+        let reset = makePluginCall(
+            callbackId: "reset",
+            methodName: "removeAllListeners",
+            options: [:],
+            success: { _, _ in },
+            error: { _ in XCTFail("reset failed") }
+        )
+        plugin.removeAllListeners(reset)
+        addActionHandlerListener()
+        plugin.resetListenersFromBridge(reset)
+        plugin.removeAllListeners(reset)
+        XCTAssertEqual(bridge.signals, [
+            #"capgoMediaSessionListenersRemoved{"generation":1}"#,
+            #"capgoMediaSessionListenersRemoved{"generation":2}"#
+        ])
+    }
+
+    func testEarlierArtworkCompletionCannotOverwriteLaterMetadata() async {
+        var completed: [String] = []
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            // A file URL queues the completion on main behind the second metadata update.
+            plugin.setMetadata(makePluginCall(
+                callbackId: "old",
+                methodName: "setMetadata",
+                options: ["title": "Old", "artwork": [["src": "file:///missing-artwork.png"] as JSObject]],
+                success: { _, _ in
+                    completed.append("old")
+                    done.resume()
+                },
+                error: { _ in
+                    XCTFail("old metadata failed")
+                    done.resume()
+                }
+            ))
+            plugin.setMetadata(makePluginCall(
+                callbackId: "new",
+                methodName: "setMetadata",
+                options: ["title": "New"],
+                success: { _, _ in completed.append("new") },
+                error: { _ in XCTFail("new metadata failed") }
+            ))
+        }
+        XCTAssertEqual(completed, ["new", "old"])
+        XCTAssertEqual(plugin.nowPlayingInfo[MPMediaItemPropertyTitle] as? String, "New")
+    }
+
     func testInitialRegistrationDeliversViaSharedPlayCommand() throws {
         registerActionHandler(action: "play")
         XCTAssertEqual(receivedActions.count, 0)

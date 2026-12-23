@@ -44,4 +44,19 @@ describe('android-action-turn', () => {
     ]);
     expect(calls).toEqual(['play', 'reset', 'pause']);
   });
+
+  test('reset waits for queued registrations on the same action', async () => {
+    const calls: string[] = [];
+    const first = runAndroidActionTurn('play', async () => {
+      calls.push('first');
+    });
+    const queued = runAndroidActionTurn('play', async () => {
+      calls.push('queued');
+    });
+    const reset = runAndroidListenerReset(async () => {
+      calls.push('reset');
+    });
+    await Promise.all([first, queued, reset]);
+    expect(calls).toEqual(['first', 'queued', 'reset']);
+  });
 });

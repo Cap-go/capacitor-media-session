@@ -10,6 +10,8 @@ import type {
 } from './definitions';
 
 export class MediaSessionWeb extends WebPlugin implements MediaSessionPlugin {
+  private readonly actions = new Set<ActionHandlerOptions['action']>();
+
   async setMetadata(options: MetadataOptions): Promise<void> {
     const mediaSession = (navigator as any).mediaSession;
     if (!mediaSession) {
@@ -38,6 +40,16 @@ export class MediaSessionWeb extends WebPlugin implements MediaSessionPlugin {
       throw this.unavailable('Media Session API not available in this browser.');
     }
     mediaSession.setActionHandler(options.action, handler);
+    if (handler) this.actions.add(options.action);
+    else this.actions.delete(options.action);
+  }
+
+  async removeAllListeners(): Promise<void> {
+    for (const action of this.actions) {
+      navigator.mediaSession.setActionHandler(action, null);
+    }
+    this.actions.clear();
+    await super.removeAllListeners();
   }
 
   async setPositionState(options: PositionStateOptions): Promise<void> {

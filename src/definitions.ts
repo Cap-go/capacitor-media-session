@@ -1,22 +1,3 @@
-/// <reference types="@capacitor/cli" />
-
-declare module '@capacitor/cli' {
-  export interface PluginsConfig {
-    /**
-     * Configure MediaSession in `capacitor.config` under `plugins.MediaSession`.
-     */
-    MediaSession?: {
-      /**
-       * Android only. When `"always"`, the foreground media session service starts at plugin
-       * load and stays running. When omitted, the service starts only during playback.
-       *
-       * @example "always"
-       */
-      foregroundService?: 'always' | '';
-    };
-  }
-}
-
 export interface MediaImage {
   src: string;
   sizes?: string;

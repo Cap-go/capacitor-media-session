@@ -45,6 +45,7 @@ public class MediaSessionPlugin extends Plugin {
     private double position = 0.0;
     private double playbackRate = 1.0;
 
+    private long listenerGeneration;
     private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
     private final Map<String, PluginCall> callbackActionHandlers = new ConcurrentHashMap<>();
 
@@ -336,9 +337,11 @@ public class MediaSessionPlugin extends Plugin {
         }
 
         boolean enabled = call.getBoolean("enabled", true);
-        clearActionHandler(action);
         if (enabled) {
             actionHandlers.put(action, Boolean.TRUE);
+            releaseActionCallback(action);
+        } else {
+            clearActionHandler(action);
         }
         call.resolve();
         updateServiceActionsIfNeeded();
@@ -346,6 +349,10 @@ public class MediaSessionPlugin extends Plugin {
 
     private void clearActionHandler(String action) {
         actionHandlers.remove(action);
+        releaseActionCallback(action);
+    }
+
+    private void releaseActionCallback(String action) {
         PluginCall callback = callbackActionHandlers.remove(action);
         if (callback != null) {
             callback.release(getBridge());
@@ -367,7 +374,9 @@ public class MediaSessionPlugin extends Plugin {
     private void clearAllActionHandlerState() {
         // A window event survives removal of the plugin's own callbacks.
         if (hasListeners("actionHandler") && getBridge() != null) {
-            getBridge().triggerWindowJSEvent("capgoMediaSessionListenersRemoved");
+            JSObject data = new JSObject();
+            data.put("generation", ++listenerGeneration);
+            getBridge().triggerWindowJSEvent("capgoMediaSessionListenersRemoved", data.toString());
         }
         actionHandlers.clear();
         for (PluginCall callback : callbackActionHandlers.values()) {

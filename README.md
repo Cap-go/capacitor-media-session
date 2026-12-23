@@ -80,51 +80,6 @@ npm install @capgo/capacitor-media-session
 npx cap sync
 ```
 
-## Configuration
-
-<docgen-config>
-<!--Update the source file JSDoc comments and rerun docgen to update the docs below-->
-
-Configure MediaSession in `capacitor.config` under `plugins.MediaSession`.
-
-| Prop                    | Type                        | Description                                                                                                                                                         |
-| ----------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`foregroundService`** | <code>'' \| 'always'</code> | Android only. When `"always"`, the foreground media session service starts at plugin load and stays running. When omitted, the service starts only during playback. |
-
-### Examples
-
-In `capacitor.config.json`:
-
-```json
-{
-  "plugins": {
-    "MediaSession": {
-      "foregroundService": "always"
-    }
-  }
-}
-```
-
-In `capacitor.config.ts`:
-
-```ts
-/// <reference types="@capgo/capacitor-media-session" />
-
-import { CapacitorConfig } from '@capacitor/cli';
-
-const config: CapacitorConfig = {
-  plugins: {
-    MediaSession: {
-      foregroundService: "always",
-    },
-  },
-};
-
-export default config;
-```
-
-</docgen-config>
-
 <a id="migrating-from-v8-to-v9"></a>
 ## Migrating from v8 to v9
 

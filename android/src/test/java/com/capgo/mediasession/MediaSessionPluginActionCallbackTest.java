@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -13,6 +14,7 @@ import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import java.util.concurrent.CompletableFuture;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -127,7 +129,49 @@ public class MediaSessionPluginActionCallbackTest {
         addActionListener(plugin);
         plugin.removeAllListeners();
         plugin.removeAllListeners();
-        verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved");
+        verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved", "{\"generation\":1}");
+        addActionListener(plugin);
+        plugin.removeAllListeners();
+        verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved", "{\"generation\":2}");
+        org.mockito.Mockito.verifyNoMoreInteractions(bridge);
+    }
+
+    @Test
+    public void replacementKeepsPlayEnabledForConcurrentServiceRead() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        PluginCall callback = spy(MediaSessionPluginTestCalls.callbackActionCall("old", options));
+        plugin.setActionHandler(callback);
+        // Read from the service thread exactly where clear-then-put used to drop play.
+        doAnswer((invocation) -> {
+            assertTrue(CompletableFuture.supplyAsync(() -> plugin.hasActionHandler("play")).join());
+            return invocation.callRealMethod();
+        })
+            .when(callback)
+            .release(bridge);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
+        verify(callback).release(bridge);
+    }
+
+    @Test
+    public void replacementAndResetReleaseSavedCallbacksOnce() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        PluginCall first = MediaSessionPluginTestCalls.callbackActionCall("first", options);
+        PluginCall second = MediaSessionPluginTestCalls.callbackActionCall("second", options);
+        plugin.setActionHandler(first);
+        plugin.setActionHandler(second);
+        verify(bridge).releaseCall(first);
+        verify(bridge, never()).releaseCall(second);
+        plugin.removeAllListeners();
+        verify(bridge).releaseCall(second);
+        verify(bridge).releaseCall(first);
     }
 
     @Test

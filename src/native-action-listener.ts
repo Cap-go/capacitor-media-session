@@ -6,27 +6,58 @@ type ActionListenerRegistration = {
   addListener(eventName: 'actionHandler', listenerFunc: (event: ActionDetails) => void): Promise<ListenerHandle>;
 };
 
-let listeners = new WeakMap<ActionListenerRegistration, Promise<ListenerHandle>>();
+type Subscription = {
+  native: ActionListenerRegistration;
+  generation: number;
+  handle: Promise<ListenerHandle>;
+};
 
-function resetNativeActionListeners(): void {
-  listeners = new WeakMap();
+let generation = 0;
+let current: Subscription | undefined;
+
+async function resetNativeActionListeners(): Promise<void> {
+  const listener = current;
+  current = undefined;
   actionHandlers.clear();
+  await (await listener?.handle)?.remove();
 }
 
-// Capacitor discards the plugin callbacks on removal, so native resets use a window event.
-globalThis.addEventListener?.('capgoMediaSessionListenersRemoved', resetNativeActionListeners);
+// Capacitor copies the window event's JSON fields onto the Event itself.
+globalThis.addEventListener?.('capgoMediaSessionListenersRemoved', (event: Event & { generation?: number }) => {
+  if (event.generation !== undefined) {
+    if (event.generation <= generation) return;
+    generation = event.generation;
+  }
+  // Native teardown alone does not release the callback ID in the JS bridge.
+  void resetNativeActionListeners().catch(() => undefined);
+});
 
 export async function removeNativeActionListeners(
   native: ActionListenerRegistration & { removeAllListeners(): Promise<void> },
 ): Promise<void> {
-  const listener = listeners.get(native);
-  resetNativeActionListeners();
   try {
-    // Release our saved callback ID before Capacitor clears the listener collection.
-    await (await listener)?.remove();
+    await resetNativeActionListeners();
   } finally {
     await native.removeAllListeners();
   }
+}
+
+function subscribe(native: ActionListenerRegistration, dispatch: (event: ActionDetails) => void): Subscription {
+  if (current?.native === native) return current;
+  const subscription: Subscription = {
+    native,
+    generation,
+    handle: native
+      .addListener('actionHandler', (event) => {
+        if (current === subscription) dispatch(event);
+      })
+      .catch((error) => {
+        if (current === subscription) current = undefined;
+        throw error;
+      }),
+  };
+  current = subscription;
+  return subscription;
 }
 
 export async function ensureNativeActionListenerWithDispatch(
@@ -34,21 +65,13 @@ export async function ensureNativeActionListenerWithDispatch(
   dispatch: (event: ActionDetails) => void,
   register: () => Promise<void>,
 ): Promise<void> {
-  const current = listeners;
-  let listener = current.get(native);
-  if (!listener) {
-    listener = native
-      .addListener('actionHandler', (event) => {
-        if (current === listeners) {
-          dispatch(event);
-        }
-      })
-      .catch((error) => {
-        current.delete(native);
-        throw error;
-      });
-    current.set(native, listener);
+  // A reset can invalidate either phase. Allow one replacement, never commit a stale registration.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const listener = subscribe(native, dispatch);
+    await listener.handle;
+    if (listener !== current) continue;
+    await register();
+    if (listener === current && listener.generation === generation) return;
   }
-  await listener;
-  await register();
+  throw new Error('Media session listeners reset during registration');
 }

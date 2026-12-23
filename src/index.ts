@@ -33,22 +33,37 @@ const MediaSession: MediaSessionPlugin = {
     return Capacitor.getPlatform() === 'android' ? runAndroidListenerReset(remove) : runIosSetActionHandlerTurn(remove);
   },
   async setActionHandler(options, handler) {
+    const action = options.action;
+    const nativeOptions = { action, enabled: handler != null };
     const platform = Capacitor.getPlatform();
     if (platform !== 'ios' && platform !== 'android') {
-      return MediaSessionNative.setActionHandler(options, handler);
+      return MediaSessionNative.setActionHandler({ action }, handler);
     }
 
-    const nativeOptions = { ...options, enabled: handler != null };
-    // Capacitor forwards only options to an iOS promise method. The web fallback needs the handler too.
-    const register = () =>
-      platform === 'android'
-        ? MediaSessionNative.setActionHandlerListener(nativeOptions)
-        : MediaSessionNative.setActionHandler(nativeOptions, handler);
+    const register = async () => {
+      if (platform === 'android') {
+        try {
+          await MediaSessionNative.setActionHandlerListener(nativeOptions);
+          return;
+        } catch (error) {
+          // A live update may run on a binary with only the callback method.
+          const failure = error as { code?: string; message?: string };
+          if (
+            failure?.code !== 'UNIMPLEMENTED' &&
+            failure?.message !== '"MediaSession.setActionHandlerListener()" is not implemented on android'
+          ) {
+            throw error;
+          }
+        }
+      }
+      // iOS promise methods ignore the callback. Its web fallback and old Android binaries need it.
+      await MediaSessionNative.setActionHandler(nativeOptions, handler);
+    };
     const apply = () =>
-      commitBridgeActionHandlerAfterNative(options.action, handler, () =>
+      commitBridgeActionHandlerAfterNative(action, handler, () =>
         ensureNativeActionListenerWithDispatch(MediaSessionNative, dispatchBridgeActionHandler, register),
       );
-    return platform === 'android' ? runAndroidActionTurn(options.action, apply) : runIosSetActionHandlerTurn(apply);
+    return platform === 'android' ? runAndroidActionTurn(action, apply) : runIosSetActionHandlerTurn(apply);
   },
 };
 

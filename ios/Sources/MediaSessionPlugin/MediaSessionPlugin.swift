@@ -38,10 +38,12 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         return remoteCommandConfigurationGeneration
     }
 
-    func bumpRemoteCommandConfigurationGeneration() {
+    @discardableResult
+    func bumpRemoteCommandConfigurationGeneration() -> UInt64 {
         remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
         remoteCommandConfigurationGeneration &+= 1
-        remoteCommandGenerationLock.unlock()
+        return remoteCommandConfigurationGeneration
     }
 
     func remoteCommandTargetRemover(for command: MPRemoteCommand) -> RemoteCommandTargetRemoving {
@@ -69,9 +71,9 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     override public func removeAllListeners(_ call: CAPPluginCall) {
         if Thread.isMainThread {
-            bumpRemoteCommandConfigurationGeneration()
+            let generation = bumpRemoteCommandConfigurationGeneration()
             tearDownAllRemoteCommandTargets()
-            clearActionListeners(call)
+            clearActionListeners(call, generation: generation)
             return
         }
         resetListenersFromBridge(call)
@@ -81,18 +83,22 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         // Publish the new generation and queue its reset before another registration can snapshot it.
         remoteCommandGenerationLock.lock()
         remoteCommandConfigurationGeneration &+= 1
+        let generation = remoteCommandConfigurationGeneration
         DispatchQueue.main.async {
             self.tearDownAllRemoteCommandTargets()
         }
         remoteCommandGenerationLock.unlock()
         // Clear listeners on the serial bridge queue before the next addListener can run.
-        clearActionListeners(call)
+        clearActionListeners(call, generation: generation)
     }
 
-    private func clearActionListeners(_ call: CAPPluginCall) {
+    private func clearActionListeners(_ call: CAPPluginCall, generation: UInt64) {
         // Capacitor drops plugin callbacks before forwarding removeAllListeners.
         if hasListeners("actionHandler") {
-            bridge?.triggerWindowJSEvent(eventName: "capgoMediaSessionListenersRemoved")
+            bridge?.triggerWindowJSEvent(
+                eventName: "capgoMediaSessionListenersRemoved",
+                data: #"{"generation":\#(generation)}"#
+            )
         }
         super.removeAllListeners(call)
     }
