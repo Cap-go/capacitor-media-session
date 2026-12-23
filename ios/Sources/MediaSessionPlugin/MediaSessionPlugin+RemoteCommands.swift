@@ -10,9 +10,10 @@ extension MediaSessionPlugin {
             return
         }
 
-        let enabled = call.getBool("enabled", true)
+        let enabled = call.getBool("enabled") ?? true
         let generationAtEnqueue = snapshotRemoteCommandGeneration()
         DispatchQueue.main.async {
+            self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)
             guard generationAtEnqueue == self.remoteCommandConfigurationGeneration else {
                 call.resolve()
                 return
@@ -124,6 +125,7 @@ extension MediaSessionPlugin {
     ) {
         guard enabled else {
             removeActionTarget(for: action, command: command)
+            command.isEnabled = false
             return
         }
         removeActionTarget(for: action, command: command)
@@ -142,12 +144,17 @@ extension MediaSessionPlugin {
     ) {
         guard enabled else {
             removeActionTarget(for: action, command: command)
+            command.isEnabled = false
+            return
+        }
+        registeredActionEmitters[action] = emit
+        if actionTargetTokens[action] != nil {
+            markRemoteCommandEnabledIfNeeded(for: action, command: command)
             return
         }
         removeActionTarget(for: action, command: command)
-        registeredActionEmitters[action] = emit
-        let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { _ in
-            emit()
+        let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { [weak self] _ in
+            self?.registeredActionEmitters[action]?()
             return .success
         }
         markRemoteCommandEnabledIfNeeded(for: action, command: command)

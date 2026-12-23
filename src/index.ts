@@ -8,14 +8,7 @@ import {
   trackAndroidLegacyActionCallbackFromRegistration,
 } from './android-legacy-action-callbacks';
 import type { ActionDetails, ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
-import {
-  legacyIosNativeNeedsReattachAfterDisable,
-  legacyIosNativeTargetIsActive,
-  legacyIosNativeTargetIsTracked,
-  markLegacyIosNativeTargetRegistered,
-  markLegacyIosNativeTargetSuspended,
-  shouldAttemptLegacyIosNativeTarget,
-} from './ios-legacy-action-handler';
+import { applyIosLinkedLegacySetActionHandler } from './ios-linked-legacy-set-action-handler';
 import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
 import {
   nativeMediaSessionPluginIsLinked,
@@ -94,22 +87,7 @@ const MediaSession: MediaSessionPlugin = {
           );
           return;
         }
-        if (!enabled) {
-          if (legacyIosNativeTargetIsActive(options.action) || legacyIosNativeTargetIsTracked(options.action)) {
-            await nativeSetActionHandlerPromise({ ...options, enabled: false });
-            markLegacyIosNativeTargetSuspended(options.action);
-          }
-          setBridgeActionHandler(options.action, handler);
-          return;
-        }
-        if (shouldAttemptLegacyIosNativeTarget(options.action, true)) {
-          await nativeSetActionHandlerPromise({ action: options.action });
-          markLegacyIosNativeTargetRegistered(options.action);
-        } else if (legacyIosNativeNeedsReattachAfterDisable(options.action, true)) {
-          await nativeSetActionHandlerPromise({ action: options.action });
-          markLegacyIosNativeTargetRegistered(options.action);
-        }
-        setBridgeActionHandler(options.action, handler);
+        await applyIosLinkedLegacySetActionHandler(options, handler, nativeSetActionHandlerPromise);
       });
     }
 

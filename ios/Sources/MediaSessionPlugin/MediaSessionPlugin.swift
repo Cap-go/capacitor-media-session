@@ -28,6 +28,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var testingRemoteCommandTargetRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
+    internal var testingWillApplySetActionHandlerOnMain: ((UInt64) -> Void)?
 
     func snapshotRemoteCommandGeneration() -> UInt64 {
         remoteCommandGenerationLock.lock()

@@ -1,76 +1,70 @@
-import { describe, expect, test } from 'bun:test';
+import { Capacitor } from '@capacitor/core';
+import { afterEach, describe, expect, mock, test } from 'bun:test';
 
-import { clearBridgeActionHandlers, peekBridgeActionHandler, setBridgeActionHandler } from './action-handler-bridge';
-import {
-  legacyIosNativeNeedsReattachAfterDisable,
-  legacyIosNativeTargetIsActive,
-  legacyIosNativeTargetIsTracked,
-  markLegacyIosNativeTargetRegistered,
-  markLegacyIosNativeTargetSuspended,
-  resetLegacyIosNativeRegistrationForTesting,
-  shouldAttemptLegacyIosNativeTarget,
-} from './ios-legacy-action-handler';
+import { clearBridgeActionHandlers, peekBridgeActionHandler } from './action-handler-bridge';
+import { resetLegacyIosNativeRegistrationForTesting } from './ios-legacy-action-handler';
+import { resetIosSetActionHandlerTurnForTesting } from './ios-set-action-handler-turn';
+import { resetNativeMediaSessionCapabilityCacheForTesting } from './native-media-session-capabilities';
+import type { PluginHeader } from './native-plugin-headers';
 
-/**
- * Mirrors legacy iOS branch in src/index.ts (Capacitor iOS linked, honors-enabled diagnostic false).
- */
-async function simulateLegacyIosSetActionHandler(
-  action: 'play',
-  handler: (() => void) | null,
-  native: (options: object) => Promise<void>,
-): Promise<void> {
-  const enabled = handler != null;
-  if (!enabled) {
-    if (legacyIosNativeTargetIsActive(action) || legacyIosNativeTargetIsTracked(action)) {
-      await native({ action, enabled: false });
-      markLegacyIosNativeTargetSuspended(action);
-    }
-    setBridgeActionHandler(action, handler);
-    return;
-  }
-  if (shouldAttemptLegacyIosNativeTarget(action, true)) {
-    await native({ action });
-    markLegacyIosNativeTargetRegistered(action);
-  } else if (legacyIosNativeNeedsReattachAfterDisable(action, true)) {
-    await native({ action });
-    markLegacyIosNativeTargetRegistered(action);
-  }
-  setBridgeActionHandler(action, handler);
-}
+const headers: PluginHeader[] = [
+  {
+    name: 'MediaSession',
+    methods: [
+      { name: 'setActionHandler', rtype: 'promise' },
+      { name: 'getDiagnosticState', rtype: 'promise' },
+    ],
+  },
+];
 
-describe('iOS legacy setActionHandler flow (index parity)', () => {
-  test('handler replacement updates bridge without duplicate native registration', async () => {
-    resetLegacyIosNativeRegistrationForTesting();
+describe('MediaSession index iOS legacy path', () => {
+  afterEach(() => {
     clearBridgeActionHandlers();
-    const nativeCalls: object[] = [];
-    const native = async (options: object) => {
-      nativeCalls.push(options);
-    };
-    const handlerA = () => undefined;
-    const handlerB = () => undefined;
-
-    await simulateLegacyIosSetActionHandler('play', handlerA, native);
-    await simulateLegacyIosSetActionHandler('play', handlerB, native);
-
-    expect(nativeCalls).toEqual([{ action: 'play' }]);
-    expect(peekBridgeActionHandler('play')).toBe(handlerB);
+    resetLegacyIosNativeRegistrationForTesting();
+    resetNativeMediaSessionCapabilityCacheForTesting();
+    resetIosSetActionHandlerTurnForTesting();
+    mock.restore();
   });
 
-  test('disable unregisters native; re-enable uses one native attach sequence', async () => {
-    resetLegacyIosNativeRegistrationForTesting();
-    clearBridgeActionHandlers();
-    const nativeCalls: object[] = [];
-    const native = async (options: object) => {
-      nativeCalls.push(options);
+  test('replace then disable then re-enable uses production index routing', async () => {
+    const cap = Capacitor as unknown as {
+      getPlatform: () => string;
+      isNativePlatform: () => boolean;
+      PluginHeaders?: PluginHeader[];
     };
-    const handler = () => undefined;
+    cap.getPlatform = () => 'ios';
+    cap.isNativePlatform = () => true;
+    cap.PluginHeaders = headers;
 
-    await simulateLegacyIosSetActionHandler('play', handler, native);
-    await simulateLegacyIosSetActionHandler('play', null, native);
-    expect(legacyIosNativeTargetIsActive('play')).toBe(false);
+    const nativeCalls: object[] = [];
+    const registerPluginMock = mock(() => ({
+      addListener: async () => ({ remove: async () => undefined }),
+      getDiagnosticState: async () => ({ orphanMediaButtonGuardCount: 0 }),
+      setActionHandler: mock((options: object) => {
+        nativeCalls.push(options);
+      }),
+      setMetadata: async () => undefined,
+      setPlaybackState: async () => undefined,
+      setPositionState: async () => undefined,
+      getPluginVersion: async () => ({ version: 'test' }),
+    }));
+    mock.module('@capacitor/core', () => ({
+      Capacitor,
+      registerPlugin: registerPluginMock,
+    }));
 
-    await simulateLegacyIosSetActionHandler('play', handler, native);
+    const { MediaSession } = await import(`./index?ios-legacy-index-${crypto.randomUUID()}`);
+
+    const handlerA = mock(() => undefined);
+    const handlerB = mock(() => undefined);
+    await MediaSession.setActionHandler({ action: 'play' }, handlerA);
+    await MediaSession.setActionHandler({ action: 'play' }, handlerB);
+    await MediaSession.setActionHandler({ action: 'play' }, null);
+    await MediaSession.setActionHandler({ action: 'play' }, handlerB);
+
     expect(nativeCalls).toEqual([{ action: 'play' }, { action: 'play', enabled: false }, { action: 'play' }]);
-    expect(legacyIosNativeTargetIsActive('play')).toBe(true);
+    expect(peekBridgeActionHandler('play')).toBe(handlerB);
+    handlerB({ action: 'play' });
+    expect(handlerA).not.toHaveBeenCalled();
   });
 });

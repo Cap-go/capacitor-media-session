@@ -1,6 +1,14 @@
 import Foundation
 import MediaPlayer
 
+enum RemoteCommandTargetRemovalTelemetry {
+    static var productionRemoveTargetCount: Int = 0
+
+    static func resetProductionRemoveTargetCountForTesting() {
+        productionRemoveTargetCount = 0
+    }
+}
+
 protocol RemoteCommandTargetRemoving: AnyObject {
     func removeTarget(_ token: Any)
 }
@@ -14,6 +22,7 @@ final class MPRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
 
     func removeTarget(_ token: Any) {
         command.removeTarget(token)
+        RemoteCommandTargetRemovalTelemetry.productionRemoveTargetCount += 1
     }
 }
 

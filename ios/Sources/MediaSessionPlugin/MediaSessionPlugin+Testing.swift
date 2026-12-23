@@ -30,4 +30,14 @@ extension MediaSessionPlugin {
     func testingInvokeRemoteCommand(_ action: String) {
         registeredActionEmitters[action]?()
     }
+
+    func testingInvokePlayRemoteCommandViaProductionEmitters() {
+        registeredActionEmitters["play"]?()
+    }
+
+    func testingNetAddedPlayRemoteTargets(spy: TestingRemoteCommandTargetSpy) -> Int {
+        let adds = spy.addedTargets.filter { $0.action == "play" }.count
+        let removes = spy.removedTargets.filter { $0.action == "play" }.count
+        return adds - removes
+    }
 }
