@@ -18,6 +18,10 @@ buildscript {
 
 apply plugin: 'com.android.library'
 
+configurations {
+    robolectricRuntime
+}
+
 android {
     namespace = "com.capgo.mediasession"
     compileSdk = rootProject.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 37
@@ -37,9 +41,6 @@ android {
     }
     testOptions {
         unitTests.includeAndroidResources = true
-        unitTests.all {
-            systemProperty 'robolectric.offline', 'true'
-        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
@@ -60,8 +61,19 @@ dependencies {
     implementation "androidx.media:media:$androidxMediaVersion"
     testImplementation "junit:junit:$junitVersion"
     testImplementation "org.robolectric:robolectric:4.15.1"
-    // MediaMetadataStateTest needs Android Bitmap/types; bundled SDK avoids runtime download in CI.
     testImplementation "org.robolectric:android-all-instrumented:14-robolectric-10818077-i7"
+    robolectricRuntime "org.robolectric:android-all-instrumented:14-robolectric-10818077-i7"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+tasks.register('prepareRobolectricDependencies', Copy) {
+    from configurations.robolectricRuntime
+    into layout.buildDirectory.dir('robolectric-deps')
+}
+
+tasks.withType(Test).configureEach {
+    dependsOn prepareRobolectricDependencies
+    systemProperty 'robolectric.offline', 'true'
+    systemProperty 'robolectric.dependency.dir', layout.buildDirectory.dir('robolectric-deps').get().asFile.absolutePath
 }

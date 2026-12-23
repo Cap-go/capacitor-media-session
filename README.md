@@ -319,9 +319,10 @@ Android diagnostics for integration tests. Other platforms return a zero guard c
 
 #### DiagnosticState
 
-| Prop                              | Type                |
-| --------------------------------- | ------------------- |
-| **`orphanMediaButtonGuardCount`** | <code>number</code> |
+| Prop                                | Type                 | Description                                                                                  |
+| ----------------------------------- | -------------------- | -------------------------------------------------------------------------------------------- |
+| **`orphanMediaButtonGuardCount`**   | <code>number</code>  |                                                                                              |
+| **`setActionHandlerHonorsEnabled`** | <code>boolean</code> | True when native setActionHandler honors `enabled: false` (plugin builds that ship this PR). |
 
 
 ### Type Aliases

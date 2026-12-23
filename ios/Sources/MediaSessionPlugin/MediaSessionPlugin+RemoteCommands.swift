@@ -1,0 +1,220 @@
+import Capacitor
+import Foundation
+import MediaPlayer
+
+extension MediaSessionPlugin {
+    /// Registers a native handler for a media session action.
+    @objc func setActionHandler(_ call: CAPPluginCall) {
+        guard let action = call.getString("action") else {
+            call.reject("action is required")
+            return
+        }
+
+        let enabled = call.getBool("enabled", true)
+        testingSetActionHandlerDidEnqueueHandler?()
+        DispatchQueue.main.async {
+            let generationAtEnqueue = self.remoteCommandConfigurationGeneration
+            guard generationAtEnqueue == self.remoteCommandConfigurationGeneration else {
+                call.resolve()
+                return
+            }
+            guard self.applySetActionHandler(call: call, action: action, enabled: enabled) else {
+                return
+            }
+            call.resolve()
+        }
+    }
+
+    @discardableResult
+    func applySetActionHandler(call: CAPPluginCall, action: String, enabled: Bool) -> Bool {
+        let commandCenter = MPRemoteCommandCenter.shared()
+
+        switch action {
+        case "play":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.playCommand,
+                emit: { [weak self] in
+                    self?.notifyListeners("actionHandler", data: ["action": "play"])
+                }
+            )
+        case "pause":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.pauseCommand,
+                emit: { [weak self] in
+                    self?.notifyListeners("actionHandler", data: ["action": "pause"])
+                }
+            )
+        case "nexttrack":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.nextTrackCommand,
+                emit: { [weak self] in
+                    self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
+                }
+            )
+        case "previoustrack":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.previousTrackCommand,
+                emit: { [weak self] in
+                    self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
+                }
+            )
+        case "seekforward":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.skipForwardCommand,
+                emit: { [weak self] in
+                    self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
+                }
+            )
+        case "seekbackward":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.skipBackwardCommand,
+                emit: { [weak self] in
+                    self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
+                }
+            )
+        case "stop":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.stopCommand,
+                emit: { [weak self] in
+                    self?.notifyListeners("actionHandler", data: ["action": "stop"])
+                }
+            )
+        case "seekto":
+            configureActionHandler(
+                action: action,
+                enabled: enabled,
+                command: commandCenter.changePlaybackPositionCommand,
+                handler: { [weak self] event in
+                    guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                        return .commandFailed
+                    }
+                    self?.notifyListeners("actionHandler", data: [
+                        "action": "seekto",
+                        "seekTime": positionEvent.positionTime
+                    ])
+                    return .success
+                }
+            )
+        default:
+            call.reject("Unsupported action: \(action)")
+            return false
+        }
+        return true
+    }
+
+    func configureActionHandler(
+        action: String,
+        enabled: Bool,
+        command: MPRemoteCommand,
+        handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
+    ) {
+        guard enabled else {
+            removeActionTarget(for: action, command: command)
+            return
+        }
+        removeActionTarget(for: action, command: command)
+        registeredActionEmitters.removeValue(forKey: action)
+        markRemoteCommandEnabledIfNeeded(for: action, command: command)
+        let token = command.addTarget(handler: handler)
+        actionTargetTokens[action] = token
+        testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
+    }
+
+    func configureActionHandler(
+        action: String,
+        enabled: Bool,
+        command: MPRemoteCommand,
+        emit: @escaping () -> Void
+    ) {
+        guard enabled else {
+            removeActionTarget(for: action, command: command)
+            return
+        }
+        removeActionTarget(for: action, command: command)
+        registeredActionEmitters[action] = emit
+        let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { _ in
+            emit()
+            return .success
+        }
+        markRemoteCommandEnabledIfNeeded(for: action, command: command)
+        let token = command.addTarget(handler: handler)
+        actionTargetTokens[action] = token
+        testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
+    }
+
+    func markRemoteCommandEnabledIfNeeded(for action: String, command: MPRemoteCommand) {
+        if command.isEnabled == false {
+            command.isEnabled = true
+        }
+    }
+
+    func detachRemoteCommandTarget(from command: MPRemoteCommand, token: Any, action: String) {
+        if let removeImpl = testingRemoteCommandRemoveTargetImpl {
+            removeImpl(command, token)
+        } else {
+            command.removeTarget(token)
+            testingRecordedProductionRemoveTargetCount += 1
+        }
+        testingRemoteCommandRemoveTargetHandler?(action)
+    }
+
+    func removeActionTarget(for action: String, command: MPRemoteCommand) {
+        guard let token = actionTargetTokens.removeValue(forKey: action) else {
+            registeredActionEmitters.removeValue(forKey: action)
+            return
+        }
+        detachRemoteCommandTarget(from: command, token: token, action: action)
+        testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
+        registeredActionEmitters.removeValue(forKey: action)
+    }
+
+    func remoteCommand(for action: String, commandCenter: MPRemoteCommandCenter) -> MPRemoteCommand? {
+        switch action {
+        case "play":
+            return commandCenter.playCommand
+        case "pause":
+            return commandCenter.pauseCommand
+        case "nexttrack":
+            return commandCenter.nextTrackCommand
+        case "previoustrack":
+            return commandCenter.previousTrackCommand
+        case "seekforward":
+            return commandCenter.skipForwardCommand
+        case "seekbackward":
+            return commandCenter.skipBackwardCommand
+        case "stop":
+            return commandCenter.stopCommand
+        case "seekto":
+            return commandCenter.changePlaybackPositionCommand
+        default:
+            return nil
+        }
+    }
+
+    func tearDownAllRemoteCommandTargets() {
+        remoteCommandConfigurationGeneration &+= 1
+        let commandCenter = MPRemoteCommandCenter.shared()
+        let registeredActions = Array(actionTargetTokens.keys)
+        for action in registeredActions {
+            guard let command = remoteCommand(for: action, commandCenter: commandCenter) else {
+                continue
+            }
+            removeActionTarget(for: action, command: command)
+        }
+        registeredActionEmitters.removeAll()
+    }
+}

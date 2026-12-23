@@ -8,7 +8,6 @@ export function resetLegacyIosNativeRegistrationForTesting(): void {
 
 export function shouldRegisterLegacyIosNativeTarget(action: MediaSessionAction, enabled: boolean): boolean {
   if (!enabled) {
-    legacyIosNativeRegisteredActions.delete(action);
     return false;
   }
   if (legacyIosNativeRegisteredActions.has(action)) {

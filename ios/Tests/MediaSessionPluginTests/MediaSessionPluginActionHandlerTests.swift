@@ -108,7 +108,11 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     }
 
     func testQueuedRegistrationIsDroppedAfterTeardown() {
+        let enqueuedOnBridge = expectation(description: "setActionHandler enqueued")
         let settled = expectation(description: "setActionHandler after teardown")
+        plugin.testingSetActionHandlerDidEnqueueHandler = {
+            enqueuedOnBridge.fulfill()
+        }
         let call = makePluginCall(
             callbackId: "queued-play-registration",
             methodName: "setActionHandler",
@@ -124,6 +128,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         DispatchQueue.global(qos: .userInitiated).async { [plugin] in
             plugin?.setActionHandler(call)
         }
+        wait(for: [enqueuedOnBridge], timeout: 1)
         plugin.testingTearDownAllRemoteCommandTargets()
         drainMainQueue()
         wait(for: [settled], timeout: 1)
@@ -148,15 +153,36 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
-    func testUnregisterRestoresPlayCommandIsEnabledSnapshot() {
+    func testUnregisterDoesNotDisableSharedPlayCommand() {
         let commandCenter = MPRemoteCommandCenter.shared()
         commandCenter.playCommand.isEnabled = false
 
         registerActionHandler(action: "play")
         XCTAssertTrue(commandCenter.playCommand.isEnabled)
 
+        commandCenter.playCommand.isEnabled = true
         removeActionHandler(action: "play")
-        XCTAssertFalse(commandCenter.playCommand.isEnabled)
+        XCTAssertTrue(commandCenter.playCommand.isEnabled)
+    }
+
+    func testUnsupportedActionRejectsWithoutResolving() {
+        var didResolve = false
+        var didReject = false
+        let call = makePluginCall(
+            callbackId: "unsupported-action",
+            methodName: "setActionHandler",
+            options: ["action": "not-a-real-action", "enabled": true],
+            success: { _, _ in
+                didResolve = true
+            },
+            error: { _ in
+                didReject = true
+            }
+        )
+        plugin.setActionHandler(call)
+        drainMainQueue()
+        XCTAssertTrue(didReject)
+        XCTAssertFalse(didResolve)
     }
 
     func testRemovedHandlerDoesNotFire() {

@@ -76,6 +76,8 @@ export interface PositionStateOptions {
 
 export interface DiagnosticState {
   orphanMediaButtonGuardCount: number;
+  /** True when native setActionHandler honors `enabled: false` (plugin builds that ship this PR). */
+  setActionHandlerHonorsEnabled?: boolean;
 }
 
 export interface MediaSessionPlugin {

@@ -427,6 +427,7 @@ public class MediaSessionPlugin extends Plugin {
         try {
             final JSObject ret = new JSObject();
             ret.put("orphanMediaButtonGuardCount", MediaSessionService.getOrphanMediaButtonGuardCount());
+            ret.put("setActionHandlerHonorsEnabled", true);
             call.resolve(ret);
         } catch (final Exception e) {
             call.reject("Could not get diagnostic state", e);

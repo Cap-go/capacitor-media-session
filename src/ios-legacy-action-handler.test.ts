@@ -12,6 +12,6 @@ describe('ios-legacy-action-handler', () => {
     expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(true);
     expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(false);
     expect(shouldRegisterLegacyIosNativeTarget('play', false)).toBe(false);
-    expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(true);
+    expect(shouldRegisterLegacyIosNativeTarget('play', true)).toBe(false);
   });
 });

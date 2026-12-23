@@ -1,39 +1,21 @@
 import type { MediaSessionAction } from './definitions';
 
 const androidLegacyCallbackIds = new Map<MediaSessionAction, string>();
+const androidLegacyRegistrationTurn = new Map<MediaSessionAction, Promise<void>>();
 
-type CapacitorFromNative = (result: {
-  callbackId: string;
-  pluginId: string;
-  methodName: string;
-  save: boolean;
-  success: boolean;
-  data: null;
-}) => void;
+export function runAndroidLegacyActionTurn(action: MediaSessionAction, work: () => Promise<void>): Promise<void> {
+  const previous = androidLegacyRegistrationTurn.get(action) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(work);
+  androidLegacyRegistrationTurn.set(action, next);
+  return next;
+}
 
-function dropCapacitorJsCallback(callbackId: string): void {
-  const globalScope = globalThis as unknown as { Capacitor?: { fromNative?: CapacitorFromNative } };
-  const fromNative = globalScope.Capacitor?.fromNative;
-  if (typeof fromNative !== 'function') {
-    return;
-  }
-  fromNative({
-    callbackId,
-    pluginId: 'MediaSession',
-    methodName: 'setActionHandler',
-    save: false,
-    success: true,
-    data: null,
-  });
+export function forgetAndroidLegacyActionCallback(action: MediaSessionAction): void {
+  androidLegacyCallbackIds.delete(action);
 }
 
 export function releaseAndroidLegacyActionCallback(action: MediaSessionAction): void {
-  const callbackId = androidLegacyCallbackIds.get(action);
-  if (!callbackId) {
-    return;
-  }
-  androidLegacyCallbackIds.delete(action);
-  dropCapacitorJsCallback(callbackId);
+  forgetAndroidLegacyActionCallback(action);
 }
 
 export function trackAndroidLegacyActionCallback(action: MediaSessionAction, callbackId: unknown): void {
@@ -53,4 +35,9 @@ export async function trackAndroidLegacyActionCallbackFromRegistration(
 
 export function androidLegacyCallbackCountForTesting(): number {
   return androidLegacyCallbackIds.size;
+}
+
+export function resetAndroidLegacyRegistrationTurnForTesting(): void {
+  androidLegacyRegistrationTurn.clear();
+  androidLegacyCallbackIds.clear();
 }
