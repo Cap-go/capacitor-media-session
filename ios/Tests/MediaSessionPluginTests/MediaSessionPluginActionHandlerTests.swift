@@ -96,6 +96,26 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
+    func testLastReleaseLeavesHostDisabledPreEnabledCommandUntouched() {
+        let play = MPRemoteCommandCenter.shared().playCommand
+        let original = play.isEnabled
+        defer { play.isEnabled = original }
+        play.isEnabled = true
+        let writes = fakePlayCommand.enabledWrites
+        registerActionHandler(action: "play")
+        play.isEnabled = false
+
+        let second = MediaSessionPlugin()
+        second.configureActionHandler(action: "play", enabled: true, command: fakePlayCommand, emit: {})
+        XCTAssertFalse(play.isEnabled)
+        removeActionHandler(action: "play")
+        second.tearDownAllRemoteCommandTargets()
+
+        XCTAssertFalse(play.isEnabled)
+        XCTAssertEqual(fakePlayCommand.enabledWrites, writes)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 0)
+    }
+
     func testSeekToReplacementPreservesOriginalDisabledState() {
         let command = MPRemoteCommandCenter.shared().changePlaybackPositionCommand
         command.isEnabled = false

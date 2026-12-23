@@ -203,10 +203,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func getDiagnosticState(_ call: CAPPluginCall) {
-        call.resolve([
-            "orphanMediaButtonGuardCount": 0,
-            "setActionHandlerHonorsEnabled": true
-        ])
+        call.resolve(["orphanMediaButtonGuardCount": 0])
     }
 
     fileprivate func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {

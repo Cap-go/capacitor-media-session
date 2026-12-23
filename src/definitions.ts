@@ -58,14 +58,12 @@ export interface PositionStateOptions {
 
 export interface DiagnosticState {
   orphanMediaButtonGuardCount: number;
-  /** True when native setActionHandler honors `enabled: false` (plugin builds that ship this PR). */
-  setActionHandlerHonorsEnabled?: boolean;
 }
 
 export interface MediaSessionPlugin {
   /**
    * Sets metadata of the currently playing media.
-   * Replaces title, artist, album and artwork on each call. Omitted fields are cleared.
+   * On iOS, replaces title, artist, album and artwork on each call. Omitted fields are cleared.
    */
   setMetadata(options: MetadataOptions): Promise<void>;
   /**

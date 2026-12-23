@@ -8,12 +8,17 @@ struct RemoteCommandTarget {
 
 // Registration, removal and deferred deinit teardown all run on the main queue.
 enum RemoteCommandOwnership {
-    private static var owners: [ObjectIdentifier: (count: Int, wasEnabled: Bool)] = [:]
+    private static var owners: [ObjectIdentifier: (count: Int, enabledByPlugin: Bool)] = [:]
 
     static func acquire(_ command: RemoteCommandRegistering) {
         let key = ObjectIdentifier(command)
-        owners[key, default: (0, command.isEnabled)].count += 1
-        if !command.isEnabled {
+        if owners[key] != nil {
+            owners[key]?.count += 1
+            return
+        }
+        let enabledByPlugin = !command.isEnabled
+        owners[key] = (1, enabledByPlugin)
+        if enabledByPlugin {
             command.isEnabled = true
         }
     }
@@ -27,8 +32,8 @@ enum RemoteCommandOwnership {
             return
         }
         owners.removeValue(forKey: key)
-        if command.isEnabled != owner.wasEnabled {
-            command.isEnabled = owner.wasEnabled
+        if owner.enabledByPlugin && command.isEnabled {
+            command.isEnabled = false
         }
     }
 }

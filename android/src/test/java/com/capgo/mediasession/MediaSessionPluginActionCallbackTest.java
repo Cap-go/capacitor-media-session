@@ -101,6 +101,25 @@ public class MediaSessionPluginActionCallbackTest {
     }
 
     @Test
+    public void resetDeliversPlayOnlyToNewListener() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        PluginCall oldListener = addActionListener(plugin);
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
+        plugin.removeAllListeners(MediaSessionPluginTestCalls.listenerCall(new JSObject()));
+        assertFalse(plugin.hasActionHandler("play"));
+
+        PluginCall newListener = addActionListener(plugin);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
+        JSObject event = new JSObject();
+        plugin.actionCallback("play", event);
+        verify(newListener).resolve(event);
+        assertEquals("play", event.getString("action"));
+        verify(oldListener, never()).resolve(any(JSObject.class));
+    }
+
+    @Test
     public void listenerReplacesCallbackForSameAction() {
         MediaSessionPlugin plugin = new MediaSessionPlugin();
         Bridge bridge = mock(Bridge.class);

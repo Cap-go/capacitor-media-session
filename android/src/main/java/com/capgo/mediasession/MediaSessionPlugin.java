@@ -36,7 +36,10 @@ public class MediaSessionPlugin extends Plugin {
 
     private boolean startServiceOnlyDuringPlayback = true;
 
-    private final MediaMetadataState metadata = new MediaMetadataState();
+    private String title = "";
+    private String artist = "";
+    private String album = "";
+    private Bitmap artwork;
     private String playbackState = "none";
     private double duration = 0.0;
     private double position = 0.0;
@@ -174,10 +177,10 @@ public class MediaSessionPlugin extends Plugin {
         if (service == null) {
             return;
         }
-        service.setTitle(metadata.getTitle());
-        service.setArtist(metadata.getArtist());
-        service.setAlbum(metadata.getAlbum());
-        service.setArtwork(metadata.getArtwork());
+        service.setTitle(title);
+        service.setArtist(artist);
+        service.setAlbum(album);
+        service.setArtwork(artwork);
         service.update();
     }
 
@@ -241,19 +244,19 @@ public class MediaSessionPlugin extends Plugin {
 
     @PluginMethod
     public void setMetadata(PluginCall call) {
-        metadata.replaceFromCall(call.getData());
+        title = call.getString("title", title);
+        artist = call.getString("artist", artist);
+        album = call.getString("album", album);
 
         try {
-            if (call.getData().has("artwork")) {
-                JSArray artworkArray = call.getArray("artwork");
-                if (artworkArray != null) {
-                    List<JSONObject> artworkList = artworkArray.toList();
-                    for (JSONObject artworkJson : artworkList) {
-                        String src = artworkJson.optString("src", null);
-                        if (src != null) {
-                            metadata.setArtwork(urlToBitmap(src));
-                            break;
-                        }
+            JSArray artworkArray = call.getArray("artwork");
+            if (artworkArray != null) {
+                List<JSONObject> artworkList = artworkArray.toList();
+                for (JSONObject artworkJson : artworkList) {
+                    String src = artworkJson.optString("src", null);
+                    if (src != null) {
+                        artwork = urlToBitmap(src);
+                        break;
                     }
                 }
             }
@@ -337,9 +340,7 @@ public class MediaSessionPlugin extends Plugin {
         if (enabled) {
             actionHandlers.put(action, Boolean.TRUE);
         }
-        JSObject result = new JSObject();
-        result.put("listenerValid", hasListeners("actionHandler"));
-        call.resolve(result);
+        call.resolve();
         updateServiceActionsIfNeeded();
     }
 
@@ -428,7 +429,6 @@ public class MediaSessionPlugin extends Plugin {
         try {
             final JSObject ret = new JSObject();
             ret.put("orphanMediaButtonGuardCount", MediaSessionService.getOrphanMediaButtonGuardCount());
-            ret.put("setActionHandlerHonorsEnabled", true);
             call.resolve(ret);
         } catch (final Exception e) {
             call.reject("Could not get diagnostic state", e);

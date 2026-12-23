@@ -12,19 +12,18 @@ extension MediaSessionPlugin {
 
         let enabled = call.getBool("enabled") ?? true
         let generationAtEnqueue = snapshotRemoteCommandGeneration()
-        let listenerValid = hasListeners("actionHandler")
         DispatchQueue.main.async {
             #if DEBUG
             self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)
             #endif
             guard generationAtEnqueue == self.snapshotRemoteCommandGeneration() else {
-                call.resolve(["listenerValid": false])
+                call.resolve()
                 return
             }
             guard self.applySetActionHandler(call: call, action: action, enabled: enabled) else {
                 return
             }
-            call.resolve(["listenerValid": listenerValid])
+            call.resolve()
         }
         #if DEBUG
         testingSetActionHandlerDidEnqueueHandler?()
