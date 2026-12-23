@@ -83,7 +83,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         for case let listeners as [CAPPluginCall] in eventListeners?.allValues ?? [] {
             for listener in listeners {
                 listener.keepAlive = false
-                bridge?.releaseCall(listener)
+                bridge?.releaseCall(withID: listener.callbackId)
             }
         }
         super.removeAllListeners(call)
