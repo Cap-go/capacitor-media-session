@@ -1,42 +1,28 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import { dispatchBridgeActionHandler } from './action-handler-bridge';
-import { actionHandlers } from './action-handler-state';
 import { runAndroidActionTurn, runAndroidListenerReset } from './android-action-turn';
 import type { LegacyRegister } from './android-legacy-action-callbacks';
 import { legacyAndroidActions } from './android-legacy-action-callbacks';
-import type {
-  ActionDetails,
-  ActionHandler,
-  ActionHandlerOptions,
-  MediaSessionAction,
-  MediaSessionPlugin,
-} from './definitions';
+import type { ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
 import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
 import { ensureNativeActionListenerWithDispatch, removeNativeActionListeners } from './native-action-listener';
 import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commit';
 import type { MediaSessionWeb } from './web';
 
+type Registration = { generation: number; resetGeneration?: number };
 type NativeActionHandlerOptions = ActionHandlerOptions & { enabled: boolean };
 
 type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler'> & {
-  setActionHandler(
-    options: ActionHandlerOptions,
-    handler: ActionHandler | null,
-  ): Promise<void | { generation: number }>;
-  addListener(
-    eventName: 'actionHandler',
-    listenerFunc: (event: ActionDetails) => void,
-  ): Promise<{ remove: () => Promise<void> }>;
-  setActionHandlerListener(options: NativeActionHandlerOptions): Promise<{ generation: number }>;
+  setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void | Registration>;
+  addListener(eventName: 'actionHandler', listenerFunc: ActionHandler): Promise<{ remove: () => Promise<void> }>;
+  setActionHandlerListener(options: NativeActionHandlerOptions): Promise<Registration>;
 };
 
 let web: Promise<MediaSessionWeb> | undefined;
 const loadWeb = () => (web ??= import('./web').then((m) => new m.MediaSessionWeb()));
 const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSession', { web: loadWeb, ios: loadWeb });
 const android = legacyAndroidActions(MediaSessionNative.setActionHandler as LegacyRegister);
-// Targets installed by pre-generation iOS binaries survive listener removal.
-const permanentTargets = new Set<MediaSessionAction>();
 
 const MediaSession: MediaSessionPlugin = {
   setMetadata: (options) => MediaSessionNative.setMetadata(options),
@@ -57,11 +43,12 @@ const MediaSession: MediaSessionPlugin = {
   },
   async setActionHandler(options, handler) {
     const action = options.action;
-    const nativeOptions = { action, enabled: handler != null };
+    const nativeOptions = { ...options, enabled: handler != null };
     const platform = Capacitor.getPlatform();
     if (platform !== 'ios' && platform !== 'android') {
-      await MediaSessionNative.setActionHandler({ action }, handler);
-      return;
+      return runIosSetActionHandlerTurn(async () => {
+        await MediaSessionNative.setActionHandler({ action }, handler);
+      });
     }
 
     const register = async () => {
@@ -80,14 +67,16 @@ const MediaSession: MediaSessionPlugin = {
         }
         return android.set(nativeOptions, handler);
       }
-      if (permanentTargets.has(action) || (!handler && !actionHandlers.has(action))) return;
-      const result = await MediaSessionNative.setActionHandler(nativeOptions, handler);
-      if (result?.generation === undefined) permanentTargets.add(action);
-      return result;
+      return MediaSessionNative.setActionHandler(nativeOptions, handler);
     };
     const apply = () =>
       commitBridgeActionHandlerAfterNative(action, handler, () =>
-        ensureNativeActionListenerWithDispatch(MediaSessionNative, dispatchBridgeActionHandler, register),
+        ensureNativeActionListenerWithDispatch(
+          MediaSessionNative,
+          dispatchBridgeActionHandler,
+          register,
+          platform === 'ios',
+        ),
       );
     return platform === 'android' ? runAndroidActionTurn(action, apply) : runIosSetActionHandlerTurn(apply);
   },

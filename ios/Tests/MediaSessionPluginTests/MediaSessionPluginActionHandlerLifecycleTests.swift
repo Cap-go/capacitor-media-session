@@ -121,7 +121,10 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
             callbackId: "queued-play-registration-\(tearDownBeforeMainApply)",
             methodName: "setActionHandler",
             options: ["action": "play", "enabled": true],
-            success: { _, _ in
+            success: { result, _ in
+                let payload = result?.data as? [String: Any]
+                XCTAssertEqual(payload?["generation"] as? UInt64, 0)
+                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, 1)
                 settled.fulfill()
             },
             error: { _ in
@@ -198,10 +201,11 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         XCTAssertEqual(receivedActions.count, 1)
     }
 
-    func testProductionRemoverDetachesOnlyItsToken() {
+    func testProductionRemoverDetachesOnlyItsToken() throws {
         let host = fakePlayCommand.registerTarget { _ in .success }
-        let token = fakePlayCommand.registerTarget { _ in .success }
-        MPRemoteCommandTargetRemover(command: fakePlayCommand).removeTarget(token)
+        plugin.configureActionHandler(action: "play", enabled: true, command: fakePlayCommand)
+        let token = try XCTUnwrap(fakePlayCommand.addedTokens.last)
+        plugin.configureActionHandler(action: "play", enabled: false, command: fakePlayCommand)
         XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
         XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
         XCTAssertTrue(fakePlayCommand.removedTokens.first as AnyObject? === token as AnyObject)
@@ -211,14 +215,8 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
 
     func testBackgroundPluginReleaseRemovesRemoteTargetsOnMain() {
         fakePlayCommand.isEnabled = false
-        plugin.testingRemoteCommandForAction = nil
-        var recordingRemover: RecordingRemoteCommandTargetRemover?
-        RemoteCommandTargetTeardown.testingRemoverFactory = { command in
-            let remover = RecordingRemoteCommandTargetRemover(command: command)
-            recordingRemover = remover
-            return remover
-        }
         var backgroundPlugin: MediaSessionPlugin? = MediaSessionPlugin()
+        backgroundPlugin?.testingRemoteCommandForAction = { [fakePlayCommand] _ in fakePlayCommand }
         backgroundPlugin?.testingRemoteCommandTargetSpy = targetSpy
         backgroundPlugin?.eventListeners = NSMutableDictionary()
         XCTAssertNotNil(backgroundPlugin)
@@ -243,7 +241,8 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         wait(for: [released], timeout: 1)
         drainMainQueue()
 
-        XCTAssertEqual(recordingRemover?.removeTargetInvocations.count, 1)
+        XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 0)
         XCTAssertFalse(fakePlayCommand.isEnabled)
     }
 

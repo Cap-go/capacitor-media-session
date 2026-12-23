@@ -24,7 +24,6 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
         sharedHostTokens = []
         currentPlugin = MediaSessionPlugin()
         plugin.testingRemoteCommandTargetSpy = targetSpy
-        plugin.testingRemoteCommandTargetRemoverFactory = nil
         plugin.testingRemoteCommandForAction = { [weak self] action in
             switch action {
             case "play":
@@ -35,7 +34,6 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
                 return nil
             }
         }
-        RemoteCommandTargetTeardown.testingRemoverFactory = nil
         plugin.eventListeners = NSMutableDictionary()
         addActionHandlerListener()
     }
@@ -46,8 +44,6 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
         }
         sharedHostTokens.removeAll()
         plugin.testingRemoteCommandForAction = nil
-        plugin.testingRemoteCommandTargetRemoverFactory = nil
-        RemoteCommandTargetTeardown.testingRemoverFactory = nil
         currentPlugin = nil
         super.tearDown()
     }
@@ -112,6 +108,7 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
             success: { result, _ in
                 let payload = result?.data as? [String: Any]
                 XCTAssertEqual(payload?["generation"] as? UInt64, expectedGeneration)
+                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, self.plugin.snapshotRemoteCommandGeneration())
                 settled.fulfill()
             },
             error: { _ in

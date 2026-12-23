@@ -1,14 +1,14 @@
 import { actionHandlers } from './action-handler-state';
-import type { ActionDetails } from './definitions';
+import type { ActionHandler } from './definitions';
 
 type ListenerHandle = { remove: () => Promise<void> };
 type ActionListenerRegistration = {
-  addListener(eventName: 'actionHandler', listenerFunc: (event: ActionDetails) => void): Promise<ListenerHandle>;
+  addListener(eventName: 'actionHandler', listenerFunc: ActionHandler): Promise<ListenerHandle>;
 };
 
 type Subscription = {
   native: ActionListenerRegistration;
-  generation: number;
+  generation?: number;
   handle: Promise<ListenerHandle>;
 };
 
@@ -42,11 +42,10 @@ export async function removeNativeActionListeners(
   }
 }
 
-function subscribe(native: ActionListenerRegistration, dispatch: (event: ActionDetails) => void): Subscription {
+function subscribe(native: ActionListenerRegistration, dispatch: ActionHandler): Subscription {
   if (current?.native === native) return current;
   const subscription: Subscription = {
     native,
-    generation,
     handle: native
       .addListener('actionHandler', (event) => {
         if (current === subscription) dispatch(event);
@@ -62,9 +61,17 @@ function subscribe(native: ActionListenerRegistration, dispatch: (event: ActionD
 
 export async function ensureNativeActionListenerWithDispatch(
   native: ActionListenerRegistration,
-  dispatch: (event: ActionDetails) => void,
-  register: () => Promise<void | { generation: number }>,
+  dispatch: ActionHandler,
+  register: () => Promise<void | { generation: number; resetGeneration?: number }>,
+  requireStampedListener = false,
 ): Promise<void> {
+  // Only a stamped subscription can rely on native reset notifications. Refresh
+  // an unverified iOS listener without dropping handlers for other actions.
+  if (requireStampedListener && current?.native === native && current.generation === undefined) {
+    const previous = current;
+    current = undefined;
+    await (await previous.handle).remove();
+  }
   // A reset can invalidate either phase. Allow one replacement, never commit a stale registration.
   for (let attempt = 0; attempt < 2; attempt++) {
     const listener = subscribe(native, dispatch);
@@ -72,6 +79,12 @@ export async function ensureNativeActionListenerWithDispatch(
     if (listener !== current) continue;
     const result = await register();
     if (listener === current) {
+      // A native reset may have removed the cached listener before its event reaches JS.
+      if (result?.resetGeneration !== undefined && result.resetGeneration > result.generation) {
+        generation = result.resetGeneration;
+        await resetNativeActionListeners();
+        continue;
+      }
       // The listener's installation generation already includes any earlier, undelivered resets.
       if (result?.generation !== undefined) listener.generation = result.generation;
       return;

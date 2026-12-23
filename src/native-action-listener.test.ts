@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'bun:test';
 
-import type { ActionDetails } from './definitions';
 import { ensureNativeActionListenerWithDispatch } from './native-action-listener';
+import type { ActionDetails } from './test-support/bridge';
 
 function makeNativeListener() {
   const handlers = new Set<(event: ActionDetails) => void>();

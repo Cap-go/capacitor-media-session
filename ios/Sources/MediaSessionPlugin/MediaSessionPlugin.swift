@@ -18,14 +18,11 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
 
     var nowPlayingInfo: [String: Any] = [:]
     var actionTargetTokens: [String: RemoteCommandTarget] = [:]
-    var registeredActionEmitters: [String: () -> Void] = [:]
     var metadataRequestGeneration: UInt64 = 0
     private var remoteCommandConfigurationGeneration: UInt64 = 0
     private let remoteCommandGenerationLock = NSLock()
 
     #if DEBUG
-    internal var testingRemoteCommandRemoveTargetHandler: ((String) -> Void)?
-    internal var testingRemoteCommandTargetRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
     internal var testingWillApplySetActionHandlerOnMain: ((UInt64) -> Void)?
@@ -44,15 +41,6 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         defer { remoteCommandGenerationLock.unlock() }
         remoteCommandConfigurationGeneration &+= 1
         return remoteCommandConfigurationGeneration
-    }
-
-    func remoteCommandTargetRemover(for command: MPRemoteCommand) -> RemoteCommandTargetRemoving {
-        #if DEBUG
-        if let factory = testingRemoteCommandTargetRemoverFactory {
-            return factory(command)
-        }
-        #endif
-        return MPRemoteCommandTargetRemover(command: command)
     }
 
     deinit {

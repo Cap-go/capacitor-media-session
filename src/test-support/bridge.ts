@@ -1,6 +1,8 @@
 import { actionHandlers } from '../action-handler-state';
 import type { ActionHandler, MediaSessionAction } from '../definitions';
 
+export type ActionDetails = Parameters<ActionHandler>[0];
+
 export function clearBridgeActionHandlers(): void {
   actionHandlers.clear();
 }

@@ -112,7 +112,7 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         play.isEnabled = false
         registerActionHandler(action: "play")
         var second: MediaSessionPlugin? = MediaSessionPlugin()
-        second?.configureActionHandler(action: "play", enabled: true, command: play, emit: {})
+        second?.configureActionHandler(action: "play", enabled: true, command: play)
         XCTAssertTrue(second?.testingHasRegisteredRemoteTarget("play") == true)
         removeActionHandler(action: "play")
         XCTAssertTrue(play.isEnabled)
@@ -156,7 +156,7 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         play.isEnabled = false
 
         let second = MediaSessionPlugin()
-        second.configureActionHandler(action: "play", enabled: true, command: fakePlayCommand, emit: {})
+        second.configureActionHandler(action: "play", enabled: true, command: fakePlayCommand)
         XCTAssertFalse(play.isEnabled)
         removeActionHandler(action: "play")
         second.tearDownAllRemoteCommandTargets()

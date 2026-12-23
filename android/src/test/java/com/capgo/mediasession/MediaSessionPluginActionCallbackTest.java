@@ -151,6 +151,7 @@ public class MediaSessionPluginActionCallbackTest {
         org.mockito.ArgumentCaptor<JSObject> result = org.mockito.ArgumentCaptor.forClass(JSObject.class);
         verify(call).resolve(result.capture());
         assertEquals(1, result.getValue().getInteger("generation").intValue());
+        assertEquals(2, result.getValue().getInteger("resetGeneration").intValue());
     }
 
     @Test

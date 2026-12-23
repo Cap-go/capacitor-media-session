@@ -1,5 +1,5 @@
 import { actionHandlers } from './action-handler-state';
-import type { ActionDetails, ActionHandler, MediaSessionAction } from './definitions';
+import type { ActionHandler, MediaSessionAction } from './definitions';
 
 export function setBridgeActionHandler(action: MediaSessionAction, handler: ActionHandler | null): void {
   if (handler) {
@@ -9,6 +9,6 @@ export function setBridgeActionHandler(action: MediaSessionAction, handler: Acti
   actionHandlers.delete(action);
 }
 
-export function dispatchBridgeActionHandler(event: ActionDetails): void {
+export function dispatchBridgeActionHandler(event: Parameters<ActionHandler>[0]): void {
   actionHandlers.get(event.action)?.(event);
 }

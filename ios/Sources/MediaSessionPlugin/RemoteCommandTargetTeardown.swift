@@ -4,6 +4,25 @@ import MediaPlayer
 struct RemoteCommandTarget {
     let command: RemoteCommandRegistering
     let token: Any
+    #if DEBUG
+    let handler: (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus
+    #endif
+
+    init(
+        command: RemoteCommandRegistering,
+        handler: @escaping (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus
+    ) {
+        self.command = command
+        token = command.registerTarget(handler: handler)
+        #if DEBUG
+        self.handler = handler
+        #endif
+    }
+
+    func remove() {
+        command.removeTarget(token)
+        RemoteCommandOwnership.release(command)
+    }
 }
 
 // Registration, removal and deferred deinit teardown all run on the main queue.
@@ -41,19 +60,7 @@ enum RemoteCommandOwnership {
 enum RemoteCommandTargetTeardown {
     static func removeTokens(_ tokensByAction: [String: RemoteCommandTarget]) {
         for target in tokensByAction.values {
-            let command = target.command
-            #if DEBUG
-            let remover = (command as? MPRemoteCommand).flatMap { testingRemoverFactory?($0) }
-                ?? MPRemoteCommandTargetRemover(command: command)
-            #else
-            let remover = MPRemoteCommandTargetRemover(command: command)
-            #endif
-            remover.removeTarget(target.token)
-            RemoteCommandOwnership.release(command)
+            target.remove()
         }
     }
-
-    #if DEBUG
-    internal static var testingRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
-    #endif
 }

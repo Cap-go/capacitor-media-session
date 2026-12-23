@@ -8,3 +8,9 @@ for (const platform of ['web', 'android', 'android-reset', 'ios-reset']) {
     expect(result.exitCode).toBe(0);
   });
 }
+
+test('legacy native delivery stays within the released proxy baseline across reset and reload', () => {
+  const result = Bun.spawnSync([process.execPath, import.meta.dir + '/test-support/legacy.ts']);
+  expect(result.stderr.toString()).toBe('');
+  expect(result.exitCode).toBe(0);
+});

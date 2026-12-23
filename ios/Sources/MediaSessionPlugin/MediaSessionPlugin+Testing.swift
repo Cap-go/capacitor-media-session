@@ -30,11 +30,11 @@ extension MediaSessionPlugin {
     }
 
     func testingInvokeRemoteCommand(_ action: String) {
-        registeredActionEmitters[action]?()
+        _ = actionTargetTokens[action]?.handler(nil)
     }
 
     func testingInvokePlayRemoteCommandViaProductionEmitters() {
-        registeredActionEmitters["play"]?()
+        testingInvokeRemoteCommand("play")
     }
 
     func testingNetAddedPlayRemoteTargets(spy: TestingRemoteCommandTargetSpy) -> Int {

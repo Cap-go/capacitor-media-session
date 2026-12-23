@@ -355,6 +355,7 @@ public class MediaSessionPlugin extends Plugin {
         }
         JSObject result = new JSObject();
         result.put("generation", actionListenerGeneration);
+        result.put("resetGeneration", listenerGeneration);
         call.resolve(result);
         updateServiceActionsIfNeeded();
     }

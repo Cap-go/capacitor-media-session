@@ -26,7 +26,7 @@ export interface ActionHandlerOptions {
 
 export type ActionHandler = (details: ActionDetails) => void;
 
-export interface ActionDetails {
+interface ActionDetails {
   action: MediaSessionAction;
   seekTime?: number | null;
 }
@@ -55,6 +55,11 @@ export interface MediaSessionPlugin {
    * Registers a handler for a media session action.
    * Replaces any prior handler for the same action. Pass null to remove it.
    *
+   * Full replacement and reset support (issue #68) requires an updated native binary.
+   * After a JavaScript-only update, older iOS binaries can deliver duplicate events
+   * because they keep adding targets across registrations and WebView reloads.
+   * Older Android binaries can retain callbacks after a native listener reset.
+   *
    * On iOS, the plugin leaves a command's enabled state alone if it was already enabled
    * at first registration. Otherwise the plugin enables it and restores it to disabled
    * on unregister, listener reset or plugin release. iOS cannot distinguish a later host
@@ -63,7 +68,8 @@ export interface MediaSessionPlugin {
    */
   setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void>;
   /**
-   * Removes all plugin listeners and clears native action registrations.
+   * Removes all plugin listeners and clears action registrations. Older iOS binaries
+   * keep their native command targets until the app restarts.
    * Call setActionHandler again to resume receiving an action.
    */
   removeAllListeners(): Promise<void>;

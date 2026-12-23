@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 
 import type { ActionHandler } from '../definitions';
+
+import { androidBridge } from './android-bridge';
 
 const play = { action: 'play' } as const;
 
@@ -25,47 +25,16 @@ async function web() {
   assert.deepEqual([...installed.keys()].sort(), ['pause', 'play']);
   await MediaSession.removeAllListeners();
   assert.equal(installed.size, 0);
+  let deliveries = 0;
+  await Promise.all([MediaSession.removeAllListeners(), MediaSession.setActionHandler(play, () => deliveries++)]);
+  installed.get('play')?.(play);
+  assert.equal(deliveries, 1);
+  await Promise.all([MediaSession.setActionHandler(play, handler), MediaSession.removeAllListeners()]);
+  assert.equal(installed.size, 0);
 }
 
 async function android() {
-  const ids: string[] = [];
-  const calls: object[] = [];
-  const context = {
-    console,
-    HTMLDocument: class {},
-    Document: class {},
-    window: { XMLHttpRequest: class {} },
-    document: { addEventListener() {}, removeEventListener() {} },
-    navigator: {},
-    androidBridge: {
-      postMessage(json: string) {
-        const { methodName, callbackId, options } = JSON.parse(json);
-        calls.push({ methodName, callbackId, options });
-        if (methodName === 'setActionHandler') ids.push(callbackId);
-        if (methodName === 'removeAllListeners') context.Capacitor.fromNative({ callbackId, success: true });
-      },
-    },
-    Capacitor: {
-      PluginHeaders: [
-        {
-          name: 'MediaSession',
-          methods: [
-            { name: 'addListener' },
-            { name: 'removeListener' },
-            { name: 'removeAllListeners', rtype: 'promise' },
-            { name: 'setActionHandler', rtype: 'callback' },
-          ],
-        },
-      ],
-    } as any,
-    callbacks: new Map<string, { methodName: string; callback: ActionHandler }>(),
-  };
-  // Observe Capacitor's actual callback store without changing any registration or removal logic.
-  const source = readFileSync(
-    new URL('../../node_modules/@capacitor/android/capacitor/src/main/assets/native-bridge.js', import.meta.url),
-    'utf8',
-  );
-  runInNewContext(source.replace('const callbacks = new Map();', 'const callbacks = globalThis.callbacks;'), context);
+  const { ids, calls, context } = androidBridge();
   Object.assign(globalThis, { androidBridge: context.androidBridge, Capacitor: context.Capacitor });
   const { MediaSession } = await import('../index');
   const deliveries: number[] = [];
@@ -142,7 +111,7 @@ async function delayedReset(ios: boolean) {
           if (ios) generation++;
           return;
         }
-        return { generation: installed };
+        return { generation: installed, resetGeneration: generation };
       },
     },
   });
@@ -159,6 +128,15 @@ async function delayedReset(ios: boolean) {
   signal(++generation);
   listeners.forEach((handler) => handler(play));
   assert.equal(deliveries, 1);
+
+  await register();
+  generation++; // Native-only reset clears the listener, but its event is still in flight.
+  listeners.length = 0;
+  await register();
+  signal(generation);
+  assert.equal(listeners.length, 1);
+  listeners.forEach((handler) => handler(play));
+  assert.equal(deliveries, 2);
 }
 
 const scenario = process.argv[2];

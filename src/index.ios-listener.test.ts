@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { expect, mock, test } from 'bun:test';
 
-import type { ActionDetails } from './definitions';
+import type { ActionDetails } from './test-support/bridge';
 import { peekBridgeActionHandler } from './test-support/bridge';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
 

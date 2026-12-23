@@ -34,6 +34,7 @@ final class RecordingRemoteCommand: RemoteCommandRegistering {
             XCTFail("Must remove a specific target")
             return
         }
+        XCTAssertTrue(Thread.isMainThread)
         command.removeTarget(token)
         handlers.removeValue(forKey: ObjectIdentifier(token as AnyObject))
         removedTokens.append(token)
@@ -55,19 +56,5 @@ final class RecordingRemoteCommand: RemoteCommandRegistering {
 
     var liveHandlerCount: Int {
         handlers.count
-    }
-}
-
-final class RecordingRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
-    private let command: MPRemoteCommand
-    private(set) var removeTargetInvocations: [Any] = []
-
-    init(command: MPRemoteCommand) {
-        self.command = command
-    }
-
-    func removeTarget(_ token: Any) {
-        MPRemoteCommandTargetRemover(command: command).removeTarget(token)
-        removeTargetInvocations.append(token)
     }
 }

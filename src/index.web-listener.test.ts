@@ -36,3 +36,22 @@ for (const platform of ['web', 'ios']) {
     }
   });
 }
+
+test('concurrent Capacitor factory calls share one browser action registry', async () => {
+  let factory!: () => Promise<MediaSessionWeb>;
+  try {
+    mock.module('@capacitor/core', () => ({
+      Capacitor,
+      registerPlugin: (_name: string, implementations: { web: typeof factory }) => {
+        factory = implementations.web;
+        return {};
+      },
+    }));
+    await import(`./index?factory-${crypto.randomUUID()}`);
+    const [first, second] = await Promise.all([factory(), factory()]);
+    expect(first).toBeInstanceOf(MediaSessionWeb);
+    expect(second).toBe(first);
+  } finally {
+    mock.restore();
+  }
+});

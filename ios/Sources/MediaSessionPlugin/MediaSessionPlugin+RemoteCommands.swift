@@ -17,14 +17,13 @@ extension MediaSessionPlugin {
             #if DEBUG
             self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)
             #endif
-            guard generationAtEnqueue == self.snapshotRemoteCommandGeneration() else {
-                call.resolve(["generation": listenerGeneration])
-                return
+            let generation = self.snapshotRemoteCommandGeneration()
+            if generationAtEnqueue == generation {
+                guard self.applySetActionHandler(call: call, action: action, enabled: enabled) else {
+                    return
+                }
             }
-            guard self.applySetActionHandler(call: call, action: action, enabled: enabled) else {
-                return
-            }
-            call.resolve(["generation": listenerGeneration])
+            call.resolve(["generation": listenerGeneration, "resetGeneration": generation])
         }
         #if DEBUG
         testingSetActionHandlerDidEnqueueHandler?()
@@ -39,108 +38,42 @@ extension MediaSessionPlugin {
             call.reject("Unsupported action: \(action)")
             return false
         }
-        if action == "seekto" {
-            configureActionHandler(
-                action: action,
-                enabled: enabled,
-                command: command,
-                handler: { [weak self] event in
-                    guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
-                        return .commandFailed
-                    }
-                    self?.notifyListeners("actionHandler", data: [
-                        "action": "seekto",
-                        "seekTime": positionEvent.positionTime
-                    ])
-                    return .success
-                }
-            )
-        } else {
-            configureActionHandler(action: action, enabled: enabled, command: command, emit: { [weak self] in
-                self?.notifyListeners("actionHandler", data: ["action": action])
-            })
-        }
+        configureActionHandler(action: action, enabled: enabled, command: command)
         return true
     }
 
-    func configureActionHandler(
-        action: String,
-        enabled: Bool,
-        command: RemoteCommandRegistering,
-        handler: @escaping (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus
-    ) {
+    func configureActionHandler(action: String, enabled: Bool, command: RemoteCommandRegistering) {
         guard enabled else {
-            guard actionTargetTokens[action] != nil else {
-                registeredActionEmitters.removeValue(forKey: action)
-                return
-            }
             removeActionTarget(for: action)
             return
         }
-        enableCommandIfNeeded(command, action: action)
-        removeActionTarget(for: action, replacing: true)
-        let token = command.registerTarget(handler: handler)
-        actionTargetTokens[action] = RemoteCommandTarget(command: command, token: token)
-        #if DEBUG
-        testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
-        #endif
-    }
-
-    func configureActionHandler(
-        action: String,
-        enabled: Bool,
-        command: RemoteCommandRegistering,
-        emit: @escaping () -> Void
-    ) {
-        guard enabled else {
-            guard actionTargetTokens[action] != nil else {
-                registeredActionEmitters.removeValue(forKey: action)
-                return
-            }
-            removeActionTarget(for: action)
-            return
-        }
-        registeredActionEmitters[action] = emit
-        enableCommandIfNeeded(command, action: action)
-        if actionTargetTokens[action] != nil {
-            return
-        }
-        let handler: (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus = { [weak self] _ in
-            self?.registeredActionEmitters[action]?()
-            return .success
-        }
-        let token = command.registerTarget(handler: handler)
-        actionTargetTokens[action] = RemoteCommandTarget(command: command, token: token)
-        #if DEBUG
-        testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
-        #endif
-    }
-
-    private func enableCommandIfNeeded(_ command: RemoteCommandRegistering, action: String) {
         guard actionTargetTokens[action] == nil else { return }
         RemoteCommandOwnership.acquire(command)
-    }
-
-    func detachRemoteCommandTarget(from command: RemoteCommandRegistering, token: Any, action: String) {
-        command.removeTarget(token)
+        let handler: (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus = { [weak self] event in
+            guard self?.actionTargetTokens[action] != nil else { return .commandFailed }
+            var data: [String: Any] = ["action": action]
+            if action == "seekto" {
+                guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                    return .commandFailed
+                }
+                data["seekTime"] = positionEvent.positionTime
+            }
+            self?.notifyListeners("actionHandler", data: data)
+            return .success
+        }
+        let target = RemoteCommandTarget(command: command, handler: handler)
+        actionTargetTokens[action] = target
         #if DEBUG
-        testingRemoteCommandRemoveTargetHandler?(action)
+        testingRemoteCommandTargetSpy?.recordAdd(action: action, token: target.token)
         #endif
     }
 
-    func removeActionTarget(for action: String, replacing: Bool = false) {
-        guard let target = actionTargetTokens.removeValue(forKey: action) else {
-            registeredActionEmitters.removeValue(forKey: action)
-            return
-        }
-        detachRemoteCommandTarget(from: target.command, token: target.token, action: action)
-        if !replacing {
-            RemoteCommandOwnership.release(target.command)
-        }
+    func removeActionTarget(for action: String) {
+        guard let target = actionTargetTokens.removeValue(forKey: action) else { return }
+        target.remove()
         #if DEBUG
         testingRemoteCommandTargetSpy?.recordRemove(action: action, token: target.token)
         #endif
-        registeredActionEmitters.removeValue(forKey: action)
     }
 
     func remoteCommandRegistering(
@@ -182,6 +115,5 @@ extension MediaSessionPlugin {
         for action in Array(actionTargetTokens.keys) {
             removeActionTarget(for: action)
         }
-        registeredActionEmitters.removeAll()
     }
 }
