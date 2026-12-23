@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 
 import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';

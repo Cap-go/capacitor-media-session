@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 
+import { iosState } from './action-handler-state';
 import type { DiagnosticState } from './definitions';
 import { type PluginHeader } from './native-plugin-headers';
 
@@ -15,27 +16,21 @@ export function nativeMediaSessionPluginIsLinked(): boolean {
   return mediaSessionPluginHeaders()?.some((entry) => entry.name === 'MediaSession') ?? false;
 }
 
-let cachedSupportsActionHandlerEnabled: boolean | undefined;
-
-export function clearNativeMediaSessionCapabilityCache(): void {
-  cachedSupportsActionHandlerEnabled = undefined;
-}
-
 /** Native setActionHandler honors `enabled: false` (see DiagnosticState.setActionHandlerHonorsEnabled). */
 export async function nativeMediaSessionSupportsActionHandlerEnabled(
   readDiagnosticState: () => Promise<DiagnosticState>,
 ): Promise<boolean> {
-  if (cachedSupportsActionHandlerEnabled !== undefined) {
-    return cachedSupportsActionHandlerEnabled;
+  if (iosState.supportsEnabled !== undefined) {
+    return iosState.supportsEnabled;
   }
   if (!nativeMediaSessionPluginIsLinked()) {
-    cachedSupportsActionHandlerEnabled = false;
+    iosState.supportsEnabled = false;
     return false;
   }
   try {
     const state = await readDiagnosticState();
     const supports = state.setActionHandlerHonorsEnabled === true;
-    cachedSupportsActionHandlerEnabled = supports;
+    iosState.supportsEnabled = supports;
     return supports;
   } catch {
     return false;

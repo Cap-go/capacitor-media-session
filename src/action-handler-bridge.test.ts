@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import {
-  bridgeActionHandlerCount,
-  clearBridgeActionHandlers,
-  dispatchBridgeActionHandler,
-  setBridgeActionHandler,
-} from './action-handler-bridge';
+import { dispatchBridgeActionHandler, setBridgeActionHandler } from './action-handler-bridge';
+import { bridgeActionHandlerCount, clearBridgeActionHandlers } from './test-support/bridge';
 
 describe('action-handler-bridge', () => {
   test('dispatches registered handler', () => {

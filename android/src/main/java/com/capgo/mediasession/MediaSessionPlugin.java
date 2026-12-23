@@ -333,9 +333,8 @@ public class MediaSessionPlugin extends Plugin {
         }
 
         boolean enabled = call.getBoolean("enabled", true);
-        if (!enabled) {
-            clearActionHandler(action);
-        } else {
+        clearActionHandler(action);
+        if (enabled) {
             actionHandlers.put(action, Boolean.TRUE);
         }
         call.resolve();
@@ -371,6 +370,7 @@ public class MediaSessionPlugin extends Plugin {
     }
 
     @Override
+    @PluginMethod
     public void removeAllListeners(PluginCall call) {
         clearAllActionHandlerState();
         super.removeAllListeners(call);

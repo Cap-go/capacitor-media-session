@@ -3,8 +3,16 @@ package com.capgo.mediasession;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -31,10 +39,24 @@ public class MediaSessionPluginActionCallbackTest {
         }
     }
 
+    private PluginCall addActionListener(MediaSessionPlugin plugin) {
+        JSObject options = new JSObject();
+        options.put("eventName", "actionHandler");
+        PluginCall listener = spy(MediaSessionPluginTestCalls.callbackActionCall("event-listener", options));
+        plugin.addListener(listener);
+        return listener;
+    }
+
+    @Test
+    public void removeAllListenersIsExposedToBridge() throws NoSuchMethodException {
+        assertTrue(MediaSessionPlugin.class.getMethod("removeAllListeners", PluginCall.class).isAnnotationPresent(PluginMethod.class));
+    }
+
     @Test
     public void actionCallback_doesNotNotifyWhenHandlerRemoved() {
         NotifyingMediaSessionPlugin plugin = new NotifyingMediaSessionPlugin();
 
+        PluginCall listener = addActionListener(plugin);
         JSObject enable = new JSObject();
         enable.put("action", "pause");
         enable.put("enabled", true);
@@ -48,6 +70,7 @@ public class MediaSessionPluginActionCallbackTest {
         assertFalse(plugin.hasActionHandler("pause"));
         plugin.actionCallback("pause", new JSObject());
 
+        verify(listener, never()).resolve(any(JSObject.class));
         assertEquals(0, plugin.getActionHandlerNotificationCount());
     }
 
@@ -55,6 +78,7 @@ public class MediaSessionPluginActionCallbackTest {
     public void actionCallback_usesCallbackPathWhenListenerRegisteredForAnotherAction() {
         NotifyingMediaSessionPlugin plugin = new NotifyingMediaSessionPlugin();
 
+        PluginCall listener = addActionListener(plugin);
         JSObject pauseEnable = new JSObject();
         pauseEnable.put("action", "pause");
         pauseEnable.put("enabled", true);
@@ -63,11 +87,36 @@ public class MediaSessionPluginActionCallbackTest {
         JSObject playEnable = new JSObject();
         playEnable.put("action", "play");
         playEnable.put("enabled", true);
-        plugin.setActionHandler(MediaSessionPluginTestCalls.callbackActionCall("cb-play", playEnable));
+        PluginCall callback = spy(MediaSessionPluginTestCalls.callbackActionCall("cb-play", playEnable));
+        plugin.setActionHandler(callback);
 
-        plugin.actionCallback("play", new JSObject());
+        JSObject event = new JSObject();
+        plugin.actionCallback("play", event);
+        verify(callback).resolve(event);
+        assertEquals("play", event.getString("action"));
+        verify(listener, never()).resolve(any(JSObject.class));
 
         assertEquals(0, plugin.getActionHandlerNotificationCount());
         assertTrue(plugin.hasActionHandler("play"));
+    }
+
+    @Test
+    public void listenerReplacesCallbackForSameAction() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        PluginCall listener = addActionListener(plugin);
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        PluginCall callback = spy(MediaSessionPluginTestCalls.callbackActionCall("cb-play", options));
+        plugin.setActionHandler(callback);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
+
+        verify(bridge).releaseCall(callback);
+        JSObject event = new JSObject();
+        plugin.actionCallback("play", event);
+        verify(listener).resolve(event);
+        assertEquals("play", event.getString("action"));
+        verify(callback, never()).resolve(any(JSObject.class));
     }
 }

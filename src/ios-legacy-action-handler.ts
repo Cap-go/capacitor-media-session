@@ -1,14 +1,5 @@
+import { legacyIosNativeRegisteredActions, legacyIosNativeTargetActive } from './action-handler-state';
 import type { MediaSessionAction } from './definitions';
-
-/** Native RETURN_CALLBACK / legacy listener target is installed for this action. */
-const legacyIosNativeRegisteredActions = new Set<MediaSessionAction>();
-/** Native remote target is currently attached (cleared on legacy disable). */
-const legacyIosNativeTargetActive = new Set<MediaSessionAction>();
-
-export function clearLegacyIosNativeRegistrationState(): void {
-  legacyIosNativeRegisteredActions.clear();
-  legacyIosNativeTargetActive.clear();
-}
 
 export function legacyIosNativeTargetIsTracked(action: MediaSessionAction): boolean {
   return legacyIosNativeRegisteredActions.has(action);

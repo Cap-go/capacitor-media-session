@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { clearBridgeActionHandlers, peekBridgeActionHandler } from './action-handler-bridge';
 import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commit';
+import { clearBridgeActionHandlers, peekBridgeActionHandler } from './test-support/bridge';
 
 describe('commitBridgeActionHandlerAfterNative', () => {
   test('updates bridge only after native resolves', async () => {

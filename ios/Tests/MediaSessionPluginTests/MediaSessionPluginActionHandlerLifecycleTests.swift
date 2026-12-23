@@ -3,7 +3,7 @@ import XCTest
 @testable import MediaSessionPlugin
 
 @MainActor
-final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginActionHandlerTestCase {
+final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHandlerTestCase {
     func testTeardownRemovesRemoteCommandTargets() {
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
@@ -130,7 +130,7 @@ final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginAct
             }
         )
         DispatchQueue.global(qos: .userInitiated).async { [plugin] in
-            plugin?.setActionHandler(call)
+            plugin.setActionHandler(call)
         }
         wait(for: [enqueuedOnBridge], timeout: 1)
         drainMainQueue()
@@ -153,18 +153,46 @@ final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginAct
         plugin.testingSimulateBridgeResetRemoveAllListeners(call)
 
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("pause"))
-        fakePauseCommand.invokeRegisteredHandlers()
+        XCTAssertEqual(fakePauseCommand.liveHandlerCount, 0)
+        XCTAssertEqual(fakePauseCommand.removedTokens.count, 1)
+        plugin.testingInvokeRemoteCommand("pause")
         XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testRegistrationImmediatelyAfterBackgroundResetInstallsTarget() {
+        let reset = makePluginCall(
+            callbackId: "reset-before-play",
+            methodName: "removeAllListeners",
+            options: [:],
+            success: { _, _ in },
+            error: { _ in XCTFail("removeAllListeners failed") }
+        )
+        registerActionHandler(action: "play", afterBackgroundReset: reset)
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
+        addActionHandlerListener()
+        fakePlayCommand.invokeRegisteredHandlers()
+        XCTAssertEqual(receivedActions.count, 1)
+    }
+
+    func testProductionRemoverDetachesOnlyItsToken() {
+        let host = fakePlayCommand.registerTarget { _ in .success }
+        let token = fakePlayCommand.registerTarget { _ in .success }
+        MPRemoteCommandTargetRemover(command: fakePlayCommand).removeTarget(token)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
+        XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
+        XCTAssertTrue(fakePlayCommand.removedTokens.first as AnyObject? === token as AnyObject)
+        fakePlayCommand.removeTarget(host)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 0)
     }
 
     func testBackgroundPluginReleaseRemovesRemoteTargetsOnMain() {
         plugin.testingRemoteCommandForAction = nil
-        let commandCenter = MPRemoteCommandCenter.shared()
-        let playCommand = commandCenter.playCommand
-        var recordingRemover: RecordingRemoteCommandTargetRemover!
+        var recordingRemover: RecordingRemoteCommandTargetRemover?
         RemoteCommandTargetTeardown.testingRemoverFactory = { command in
-            recordingRemover = RecordingRemoteCommandTargetRemover(command: command)
-            return recordingRemover
+            let remover = RecordingRemoteCommandTargetRemover(command: command)
+            recordingRemover = remover
+            return remover
         }
         var backgroundPlugin: MediaSessionPlugin? = MediaSessionPlugin()
         backgroundPlugin?.testingRemoteCommandTargetSpy = targetSpy
@@ -191,22 +219,30 @@ final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginAct
         wait(for: [released], timeout: 1)
         drainMainQueue()
 
-        XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
-        _ = playCommand
+        XCTAssertEqual(recordingRemover?.removeTargetInvocations.count, 1)
     }
 
     func testUnregisterDoesNotDisableSharedPlayCommand() {
-        plugin.testingRemoteCommandForAction = nil
         let playCommand = MPRemoteCommandCenter.shared().playCommand
         playCommand.isEnabled = false
-        _ = addSharedHostTarget(on: playCommand)
+        var hostCalls = 0
+        _ = addSharedHostTarget(on: fakePlayCommand) { _ in
+            hostCalls += 1
+            return .success
+        }
         playCommand.isEnabled = true
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
 
         registerActionHandler(action: "play")
         XCTAssertTrue(playCommand.isEnabled)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 2)
 
         removeActionHandler(action: "play")
         XCTAssertTrue(playCommand.isEnabled)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
+        fakePlayCommand.invokeRegisteredHandlers()
+        XCTAssertEqual(hostCalls, 1)
+        XCTAssertTrue(receivedActions.isEmpty)
     }
 
     func testUnregisterDoesNotDisableSharedPlayCommandAfterExternalEnable() {

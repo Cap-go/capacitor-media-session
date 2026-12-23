@@ -1,10 +1,6 @@
+import { androidLegacyCallbackReleases, androidLegacyRegistrationTurn } from './action-handler-state';
 import { releaseCapacitorPluginCallbackId } from './capacitor-plugin-callback-release';
 import type { MediaSessionAction } from './definitions';
-
-type LegacyCallbackRelease = () => void | Promise<void>;
-
-const androidLegacyCallbackReleases = new Map<MediaSessionAction, LegacyCallbackRelease>();
-const androidLegacyRegistrationTurn = new Map<MediaSessionAction, Promise<void>>();
 
 export function runAndroidLegacyActionTurn(action: MediaSessionAction, work: () => Promise<void>): Promise<void> {
   const previous = androidLegacyRegistrationTurn.get(action) ?? Promise.resolve();
@@ -46,21 +42,4 @@ export async function trackAndroidLegacyActionCallbackFromRegistration(
     return;
   }
   trackAndroidLegacyActionCallback(action, resolved);
-}
-
-export function clearAndroidLegacyRegistrationTurn(): void {
-  androidLegacyRegistrationTurn.clear();
-  androidLegacyCallbackReleases.clear();
-}
-
-export function peekAndroidLegacyRelease(action: MediaSessionAction): LegacyCallbackRelease | undefined {
-  return androidLegacyCallbackReleases.get(action);
-}
-
-export function androidLegacyCallbackReleaseCount(): number {
-  return androidLegacyCallbackReleases.size;
-}
-
-export function releaseCapacitorSetActionHandlerCallbackId(callbackId: string): void {
-  releaseCapacitorPluginCallbackId(callbackId, 'setActionHandler');
 }

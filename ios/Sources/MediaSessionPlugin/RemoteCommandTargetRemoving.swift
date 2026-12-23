@@ -6,9 +6,9 @@ protocol RemoteCommandTargetRemoving: AnyObject {
 }
 
 final class MPRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
-    private let command: MPRemoteCommand
+    private let command: RemoteCommandRegistering
 
-    init(command: MPRemoteCommand) {
+    init(command: RemoteCommandRegistering) {
         self.command = command
     }
 

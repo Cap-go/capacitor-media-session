@@ -5,21 +5,24 @@ import XCTest
 
 @MainActor
 class MediaSessionPluginActionHandlerTestCase: XCTestCase {
-    var plugin: MediaSessionPlugin!
+    private var currentPlugin: MediaSessionPlugin?
+    var plugin: MediaSessionPlugin {
+        guard let currentPlugin else {
+            fatalError("Plugin is only available during a test")
+        }
+        return currentPlugin
+    }
     var receivedActions: [[String: Any]] = []
-    var targetSpy: MediaSessionPlugin.TestingRemoteCommandTargetSpy!
-    var fakePlayCommand = FakeRemoteCommand()
-    var fakePauseCommand = FakeRemoteCommand()
-    private var sharedHostTokens: [(MPRemoteCommand, Any)] = []
+    let targetSpy = MediaSessionPlugin.TestingRemoteCommandTargetSpy()
+    lazy var fakePlayCommand = RecordingRemoteCommand(MPRemoteCommandCenter.shared().playCommand)
+    lazy var fakePauseCommand = RecordingRemoteCommand(MPRemoteCommandCenter.shared().pauseCommand)
+    private var sharedHostTokens: [(RemoteCommandRegistering, Any)] = []
 
     override func setUp() {
         super.setUp()
         receivedActions = []
-        fakePlayCommand = FakeRemoteCommand()
-        fakePauseCommand = FakeRemoteCommand()
         sharedHostTokens = []
-        plugin = MediaSessionPlugin()
-        targetSpy = MediaSessionPlugin.TestingRemoteCommandTargetSpy()
+        currentPlugin = MediaSessionPlugin()
         plugin.testingRemoteCommandTargetSpy = targetSpy
         plugin.testingRemoteCommandTargetRemoverFactory = nil
         plugin.testingRemoteCommandForAction = { [weak self] action in
@@ -42,20 +45,18 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
             command.removeTarget(token)
         }
         sharedHostTokens.removeAll()
-        plugin?.testingRemoteCommandForAction = nil
-        plugin?.testingRemoteCommandTargetRemoverFactory = nil
+        plugin.testingRemoteCommandForAction = nil
+        plugin.testingRemoteCommandTargetRemoverFactory = nil
         RemoteCommandTargetTeardown.testingRemoverFactory = nil
-        fakePlayCommand = FakeRemoteCommand()
-        fakePauseCommand = FakeRemoteCommand()
-        plugin = nil
+        currentPlugin = nil
         super.tearDown()
     }
 
     func addSharedHostTarget(
-        on command: MPRemoteCommand,
-        handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { _ in .success }
+        on command: RemoteCommandRegistering,
+        handler: @escaping (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus = { _ in .success }
     ) -> Any {
-        let token = command.addTarget(handler: handler)
+        let token = command.registerTarget(handler: handler)
         sharedHostTokens.append((command, token))
         return token
     }
@@ -96,7 +97,7 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
         wait(for: [settled], timeout: 1)
     }
 
-    func registerActionHandler(action: String) {
+    func registerActionHandler(action: String, afterBackgroundReset reset: CAPPluginCall? = nil) {
         let settled = expectation(description: "register \(action)")
         let call = makePluginCall(
             callbackId: "set-action-\(action)-\(UUID().uuidString)",
@@ -110,7 +111,14 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
                 settled.fulfill()
             }
         )
-        plugin.setActionHandler(call)
+        if let reset = reset {
+            DispatchQueue.global(qos: .userInitiated).async { [plugin] in
+                plugin.removeAllListeners(reset)
+                plugin.setActionHandler(call)
+            }
+        } else {
+            plugin.setActionHandler(call)
+        }
         wait(for: [settled], timeout: 1)
     }
 

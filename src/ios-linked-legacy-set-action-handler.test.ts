@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { peekBridgeActionHandler } from './action-handler-bridge';
 import { legacyIosNativeTargetIsActive } from './ios-legacy-action-handler';
 import { applyIosLinkedLegacySetActionHandler } from './ios-linked-legacy-set-action-handler';
+import { peekBridgeActionHandler } from './test-support/bridge';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 describe('applyIosLinkedLegacySetActionHandler', () => {

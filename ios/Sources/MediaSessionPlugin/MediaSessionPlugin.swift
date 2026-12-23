@@ -20,10 +20,8 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     var nowPlayingInfo: [String: Any] = [:]
     var actionTargetTokens: [String: Any] = [:]
     var registeredActionEmitters: [String: () -> Void] = [:]
-    var remoteCommandWasEnabledBeforePlugin: [String: Bool] = [:]
-    var pluginEnabledRemoteCommand: [String: Bool] = [:]
     var metadataRequestGeneration: UInt64 = 0
-    var remoteCommandConfigurationGeneration: UInt64 = 0
+    private var remoteCommandConfigurationGeneration: UInt64 = 0
     private let remoteCommandGenerationLock = NSLock()
 
     #if DEBUG
@@ -32,7 +30,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
     internal var testingWillApplySetActionHandlerOnMain: ((UInt64) -> Void)?
-    internal var testingRemoteCommandForAction: ((String) -> RemoteCommandRegistering)?
+    internal var testingRemoteCommandForAction: ((String) -> RemoteCommandRegistering?)?
     #endif
 
     func snapshotRemoteCommandGeneration() -> UInt64 {
@@ -70,12 +68,17 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    public override func removeAllListeners(_ call: CAPPluginCall) {
+    override public func removeAllListeners(_ call: CAPPluginCall) {
         if Thread.isMainThread {
+            bumpRemoteCommandConfigurationGeneration()
             tearDownAllRemoteCommandTargets()
             super.removeAllListeners(call)
             return
         }
+        // Publish the new generation and queue its reset before another registration can snapshot it.
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        remoteCommandConfigurationGeneration &+= 1
         DispatchQueue.main.async {
             self.tearDownAllRemoteCommandTargets()
             super.removeAllListeners(call)

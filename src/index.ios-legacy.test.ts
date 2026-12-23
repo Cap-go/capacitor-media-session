@@ -1,9 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 
-import { peekBridgeActionHandler } from './action-handler-bridge';
 import { legacyIosNativeTargetIsActive } from './ios-legacy-action-handler';
 import type { PluginHeader } from './native-plugin-headers';
+import { peekBridgeActionHandler } from './test-support/bridge';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 const headers: PluginHeader[] = [

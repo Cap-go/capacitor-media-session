@@ -17,6 +17,7 @@ extension MediaSessionPlugin {
     }
 
     func testingTearDownAllRemoteCommandTargets() {
+        bumpRemoteCommandConfigurationGeneration()
         tearDownAllRemoteCommandTargets()
     }
 

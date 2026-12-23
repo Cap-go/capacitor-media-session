@@ -4,9 +4,9 @@ import { describe, expect, test } from 'bun:test';
 import {
   nativeMediaSessionPluginIsLinked,
   nativeMediaSessionSupportsActionHandlerEnabled,
-  clearNativeMediaSessionCapabilityCache,
 } from './native-media-session-capabilities';
 import type { PluginHeader } from './native-plugin-headers';
+import { clearNativeMediaSessionCapabilityCache } from './test-support/resets';
 
 function withPluginHeaders(headers: PluginHeader[] | undefined, platform: string, run: () => void): void {
   const cap = Capacitor as unknown as {

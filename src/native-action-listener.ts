@@ -1,36 +1,29 @@
 import type { ActionDetails } from './definitions';
 
-let nativeActionListenerRegistration: Promise<void> | undefined;
-
+type ListenerHandle = { remove: () => Promise<void> };
 type ActionListenerRegistration = {
-  addListener(
-    eventName: 'actionHandler',
-    listenerFunc: (event: ActionDetails) => void,
-  ): Promise<{ remove: () => Promise<void> }>;
+  addListener(eventName: 'actionHandler', listenerFunc: (event: ActionDetails) => void): Promise<ListenerHandle>;
 };
+
+const listeners = new WeakMap<ActionListenerRegistration, ListenerHandle['remove']>();
 
 export async function ensureNativeActionListenerWithDispatch(
   native: ActionListenerRegistration,
   dispatch: (event: ActionDetails) => void,
 ): Promise<void> {
-  if (!nativeActionListenerRegistration) {
-    nativeActionListenerRegistration = (async () => {
-      const handle = await native.addListener('actionHandler', (event) => {
-        dispatch(event);
-      });
-      const nativeRemove = handle.remove.bind(handle);
-      handle.remove = async () => {
-        nativeActionListenerRegistration = undefined;
-        await nativeRemove();
-      };
-    })().catch((error) => {
-      nativeActionListenerRegistration = undefined;
-      throw error;
-    });
-  }
-  await nativeActionListenerRegistration;
-}
-
-export function clearNativeActionListenerRegistration(): void {
-  nativeActionListenerRegistration = undefined;
+  // Native removeAllListeners bypasses handle.remove(). Refresh the subscription on registration.
+  // Keep the previous listener live until its replacement succeeds, including concurrent registrations.
+  let active = false;
+  const handle = await native.addListener('actionHandler', (event) => {
+    if (active) {
+      dispatch(event);
+    }
+  });
+  const removePrevious = listeners.get(native);
+  active = true;
+  listeners.set(native, () => {
+    active = false;
+    return handle.remove();
+  });
+  await removePrevious?.();
 }

@@ -1,15 +1,17 @@
-import { clearBridgeActionHandlers } from '../action-handler-bridge';
-import { clearAndroidLegacyRegistrationTurn } from '../android-legacy-action-callbacks';
-import { clearLegacyIosNativeRegistrationState } from '../ios-legacy-action-handler';
-import { clearIosSetActionHandlerTurn } from '../ios-set-action-handler-turn';
-import { clearNativeActionListenerRegistration } from '../native-action-listener';
-import { clearNativeMediaSessionCapabilityCache } from '../native-media-session-capabilities';
+import { iosState, legacyIosNativeRegisteredActions, legacyIosNativeTargetActive } from '../action-handler-state';
+
+import { clearAndroidLegacyRegistrationTurn } from './android-legacy-test-api';
+import { clearBridgeActionHandlers } from './bridge';
+
+export function clearNativeMediaSessionCapabilityCache(): void {
+  iosState.supportsEnabled = undefined;
+}
 
 export function resetSharedMediaSessionModuleState(): void {
   clearBridgeActionHandlers();
-  clearLegacyIosNativeRegistrationState();
+  legacyIosNativeRegisteredActions.clear();
+  legacyIosNativeTargetActive.clear();
   clearNativeMediaSessionCapabilityCache();
-  clearIosSetActionHandlerTurn();
+  iosState.turn = Promise.resolve();
   clearAndroidLegacyRegistrationTurn();
-  clearNativeActionListenerRegistration();
 }
