@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { runAndroidActionTurn } from './android-action-turn';
+import { runAndroidActionTurn, runAndroidListenerReset } from './android-action-turn';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 describe('android-action-turn', () => {
@@ -30,5 +30,18 @@ describe('android-action-turn', () => {
     releaseFirst();
     await Promise.all([first, second]);
     expect(order).toEqual([1, 2]);
+  });
+
+  test('Android listener reset separates earlier and later registrations across actions', async () => {
+    const calls: string[] = [];
+    const record = (action: string) => async () => {
+      calls.push(action);
+    };
+    await Promise.all([
+      runAndroidActionTurn('play', record('play')),
+      runAndroidListenerReset(record('reset')),
+      runAndroidActionTurn('pause', record('pause')),
+    ]);
+    expect(calls).toEqual(['play', 'reset', 'pause']);
   });
 });

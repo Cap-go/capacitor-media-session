@@ -365,6 +365,10 @@ public class MediaSessionPlugin extends Plugin {
     }
 
     private void clearAllActionHandlerState() {
+        // A window event survives removal of the plugin's own callbacks.
+        if (hasListeners("actionHandler") && getBridge() != null) {
+            getBridge().triggerWindowJSEvent("capgoMediaSessionListenersRemoved");
+        }
         actionHandlers.clear();
         for (PluginCall callback : callbackActionHandlers.values()) {
             callback.release(getBridge());

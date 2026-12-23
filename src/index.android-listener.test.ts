@@ -18,6 +18,10 @@ test('Android disable then enable after reset finishes enabled with one delivery
         },
       };
     },
+    async removeAllListeners() {
+      handlers.clear();
+      enabled = false;
+    },
     async setActionHandlerListener(options: { enabled: boolean }) {
       calls.push(options.enabled);
       enabled = options.enabled;
@@ -25,18 +29,17 @@ test('Android disable then enable after reset finishes enabled with one delivery
   };
   try {
     Capacitor.getPlatform = () => 'android';
-    mock.module('@capacitor/core', () => ({ Capacitor, registerPlugin: () => ({ ...native }) }));
+    mock.module('@capacitor/core', () => ({ Capacitor, registerPlugin: () => native }));
     const { MediaSession } = await import(`./index?android-listener-${crypto.randomUUID()}`);
     const play = mock(() => undefined);
     await MediaSession.setActionHandler({ action: 'play' }, play);
     expect(enabled).toBe(true);
-    handlers.clear();
-    enabled = false;
-    resetSharedMediaSessionModuleState();
-    const { MediaSession: fresh } = await import(`./index?android-reset-${crypto.randomUUID()}`);
+    await MediaSession.removeAllListeners();
+    expect(enabled).toBe(false);
+    expect(handlers.size).toBe(0);
     await Promise.all([
-      fresh.setActionHandler({ action: 'play' }, null),
-      fresh.setActionHandler({ action: 'play' }, play),
+      MediaSession.setActionHandler({ action: 'play' }, null),
+      MediaSession.setActionHandler({ action: 'play' }, play),
     ]);
     expect(calls).toEqual([true, false, true]);
     expect(enabled).toBe(true);

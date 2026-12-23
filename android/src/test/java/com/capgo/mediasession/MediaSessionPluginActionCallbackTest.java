@@ -120,6 +120,17 @@ public class MediaSessionPluginActionCallbackTest {
     }
 
     @Test
+    public void bridgeResetSignalsListenerRemovalOnce() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        addActionListener(plugin);
+        plugin.removeAllListeners();
+        plugin.removeAllListeners();
+        verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved");
+    }
+
+    @Test
     public void listenerReplacesCallbackForSameAction() {
         MediaSessionPlugin plugin = new MediaSessionPlugin();
         Bridge bridge = mock(Bridge.class);

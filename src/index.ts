@@ -1,10 +1,10 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import { dispatchBridgeActionHandler } from './action-handler-bridge';
-import { runAndroidActionTurn } from './android-action-turn';
+import { runAndroidActionTurn, runAndroidListenerReset } from './android-action-turn';
 import type { ActionDetails, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
 import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
-import { ensureNativeActionListenerWithDispatch } from './native-action-listener';
+import { ensureNativeActionListenerWithDispatch, removeNativeActionListeners } from './native-action-listener';
 import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commit';
 
 type NativeActionHandlerOptions = ActionHandlerOptions & { enabled: boolean };
@@ -28,6 +28,10 @@ const MediaSession: MediaSessionPlugin = {
   setPositionState: (options) => MediaSessionNative.setPositionState(options),
   getPluginVersion: () => MediaSessionNative.getPluginVersion(),
   getDiagnosticState: async () => MediaSessionNative.getDiagnosticState?.() ?? { orphanMediaButtonGuardCount: 0 },
+  removeAllListeners() {
+    const remove = () => removeNativeActionListeners(MediaSessionNative);
+    return Capacitor.getPlatform() === 'android' ? runAndroidListenerReset(remove) : runIosSetActionHandlerTurn(remove);
+  },
   async setActionHandler(options, handler) {
     const platform = Capacitor.getPlatform();
     if (platform !== 'ios' && platform !== 'android') {

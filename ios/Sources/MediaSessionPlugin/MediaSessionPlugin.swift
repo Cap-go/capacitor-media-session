@@ -71,7 +71,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         if Thread.isMainThread {
             bumpRemoteCommandConfigurationGeneration()
             tearDownAllRemoteCommandTargets()
-            super.removeAllListeners(call)
+            clearActionListeners(call)
             return
         }
         resetListenersFromBridge(call)
@@ -86,6 +86,14 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         remoteCommandGenerationLock.unlock()
         // Clear listeners on the serial bridge queue before the next addListener can run.
+        clearActionListeners(call)
+    }
+
+    private func clearActionListeners(_ call: CAPPluginCall) {
+        // Capacitor drops plugin callbacks before forwarding removeAllListeners.
+        if hasListeners("actionHandler") {
+            bridge?.triggerWindowJSEvent(eventName: "capgoMediaSessionListenersRemoved")
+        }
         super.removeAllListeners(call)
     }
 

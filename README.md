@@ -157,6 +157,7 @@ This plugin is a focused, lightweight package. If you need a broader native feat
 * [`setMetadata(...)`](#setmetadata)
 * [`setPlaybackState(...)`](#setplaybackstate)
 * [`setActionHandler(...)`](#setactionhandler)
+* [`removeAllListeners()`](#removealllisteners)
 * [`setPositionState(...)`](#setpositionstate)
 * [`getPluginVersion()`](#getpluginversion)
 * [`getDiagnosticState()`](#getdiagnosticstate)
@@ -218,6 +219,18 @@ to keep them enabled. The plugin removes only its own targets.
 | ------------- | --------------------------------------------------------------------- |
 | **`options`** | <code><a href="#actionhandleroptions">ActionHandlerOptions</a></code> |
 | **`handler`** | <code><a href="#actionhandler">ActionHandler</a> \| null</code>       |
+
+--------------------
+
+
+### removeAllListeners()
+
+```typescript
+removeAllListeners() => Promise<void>
+```
+
+Removes all plugin listeners and clears native action registrations.
+Call setActionHandler again to resume receiving an action.
 
 --------------------
 

@@ -46,3 +46,47 @@ test('replace then disable then re-enable uses production index routing', async 
     mock.restore();
   }
 });
+
+test('removeAllListeners then setActionHandler delivers once on the same iOS bridge', async () => {
+  const { getPlatform } = Capacitor;
+  const listeners: ((event: ActionDetails) => void)[] = [];
+  const release = mock(async () => undefined);
+  const native = {
+    addListener: mock(async (name: string, handler: (event: ActionDetails) => void) => {
+      expect(name).toBe('actionHandler');
+      listeners.push(handler);
+      return { remove: release };
+    }),
+    removeAllListeners: mock(async () => {
+      listeners.length = 0;
+    }),
+    setActionHandler: mock(async () => undefined),
+  };
+  try {
+    Capacitor.getPlatform = () => 'ios';
+    mock.module('@capacitor/core', () => ({ Capacitor, registerPlugin: () => native }));
+    const { MediaSession } = await import(`./index?ios-reset-${crypto.randomUUID()}`);
+    const oldPlay = mock(() => undefined);
+    const play = mock(() => undefined);
+    await MediaSession.setActionHandler({ action: 'play' }, oldPlay);
+    const [oldListener] = listeners;
+    await MediaSession.removeAllListeners();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(native.removeAllListeners).toHaveBeenCalledTimes(1);
+    expect(listeners).toHaveLength(0);
+    expect(peekBridgeActionHandler('play')).toBeUndefined();
+    await MediaSession.setActionHandler({ action: 'play' }, play);
+    expect(native.addListener).toHaveBeenCalledTimes(2);
+    expect(listeners).toHaveLength(1);
+    oldListener({ action: 'play' });
+    expect(play).not.toHaveBeenCalled();
+    listeners.forEach((handler) => handler({ action: 'play' }));
+    expect(oldPlay).not.toHaveBeenCalled();
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledWith({ action: 'play' });
+  } finally {
+    Capacitor.getPlatform = getPlatform;
+    resetSharedMediaSessionModuleState();
+    mock.restore();
+  }
+});

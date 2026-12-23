@@ -82,6 +82,11 @@ export interface MediaSessionPlugin {
    */
   setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void>;
   /**
+   * Removes all plugin listeners and clears native action registrations.
+   * Call setActionHandler again to resume receiving an action.
+   */
+  removeAllListeners(): Promise<void>;
+  /**
    * Updates position state for the active media session.
    */
   setPositionState(options: PositionStateOptions): Promise<void>;

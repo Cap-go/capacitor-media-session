@@ -7,6 +7,10 @@ function makeNativeListener() {
   const handlers = new Set<(event: ActionDetails) => void>();
   const native = {
     register: mock(async () => undefined),
+    removeAllListeners() {
+      handlers.clear();
+      globalThis.dispatchEvent(new Event('capgoMediaSessionListenersRemoved'));
+    },
     addListener: mock(async (_name: string, handler: (event: ActionDetails) => void) => {
       handlers.add(handler);
       return {
@@ -35,6 +39,23 @@ test('a delayed play event survives pause registration', async () => {
   expect(play).toHaveBeenCalledTimes(1);
   expect(pause).not.toHaveBeenCalled();
   expect([...handlers]).toEqual([delayed]);
+});
+
+test('registration after native removeAllListeners restores exactly one delivery', async () => {
+  const { native, handlers } = makeNativeListener();
+  const dispatch = mock(() => undefined);
+  const register = () => ensureNativeActionListenerWithDispatch(native, dispatch, native.register);
+  await register();
+  expect(handlers.size).toBe(1);
+  native.removeAllListeners();
+  await register();
+  expect(handlers.size).toBe(1);
+  await Promise.all([register(), register()]);
+  expect(native.addListener).toHaveBeenCalledTimes(2);
+  expect(handlers.size).toBe(1);
+  handlers.forEach((handler) => handler({ action: 'play' }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch).toHaveBeenCalledWith({ action: 'play' });
 });
 
 test('registration after native removeAllListeners restores exactly one delivery on the new bridge', async () => {
@@ -73,16 +94,15 @@ test('a failed native registration after reset does not prevent the next deliver
   const { native, handlers } = makeNativeListener();
   const dispatch = mock(() => undefined);
   await ensureNativeActionListenerWithDispatch(native, dispatch, native.register);
-  handlers.clear();
+  native.removeAllListeners();
 
-  const fresh = { ...native };
   const failure = new Error('registration failed');
   const register = mock(native.register).mockRejectedValueOnce(failure);
-  await expect(ensureNativeActionListenerWithDispatch(fresh, dispatch, register)).rejects.toBe(failure);
+  await expect(ensureNativeActionListenerWithDispatch(native, dispatch, register)).rejects.toBe(failure);
   expect(register).toHaveBeenCalledTimes(1);
   expect(handlers.size).toBe(1);
   const [listener] = handlers;
-  await ensureNativeActionListenerWithDispatch(fresh, dispatch, register);
+  await ensureNativeActionListenerWithDispatch(native, dispatch, register);
   expect(handlers.size).toBe(1);
   expect([...handlers]).toEqual([listener]);
   expect(native.addListener).toHaveBeenCalledTimes(2);
