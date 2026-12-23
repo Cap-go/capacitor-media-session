@@ -1,11 +1,10 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import { dispatchBridgeActionHandler } from './action-handler-bridge';
-import { runAndroidActionTurn, runAndroidListenerReset } from './android-action-turn';
+import { runListenerTurn } from './action-handler-state';
 import type { LegacyRegister } from './android-legacy-action-callbacks';
 import { legacyAndroidActions } from './android-legacy-action-callbacks';
 import type { ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
-import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
 import { ensureNativeActionListenerWithDispatch, removeNativeActionListeners } from './native-action-listener';
 import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commit';
 import type { MediaSessionWeb } from './web';
@@ -28,20 +27,19 @@ const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSessio
 const android = legacyAndroidActions(MediaSessionNative.setActionHandler as LegacyRegister);
 
 const MediaSession: MediaSessionPlugin & ListenerApi = {
-  addListener: (event, listener) => MediaSessionNative.addListener(event, listener),
+  addListener: (event, listener) => runListenerTurn(() => MediaSessionNative.addListener(event, listener)),
   setMetadata: (options) => MediaSessionNative.setMetadata(options),
   setPlaybackState: (options) => MediaSessionNative.setPlaybackState(options),
   setPositionState: (options) => MediaSessionNative.setPositionState(options),
   getPluginVersion: () => MediaSessionNative.getPluginVersion(),
   getDiagnosticState: async () => MediaSessionNative.getDiagnosticState?.() ?? { orphanMediaButtonGuardCount: 0 },
   removeAllListeners() {
-    const remove = () => removeNativeActionListeners(MediaSessionNative);
-    if (Capacitor.getPlatform() !== 'android') return runIosSetActionHandlerTurn(remove);
-    return runAndroidListenerReset(async () => {
+    const isAndroid = Capacitor.getPlatform() === 'android';
+    return runListenerTurn(async () => {
       try {
-        await android.reset();
+        if (isAndroid) await android.reset();
       } finally {
-        await remove();
+        await removeNativeActionListeners(MediaSessionNative);
       }
     });
   },
@@ -50,7 +48,7 @@ const MediaSession: MediaSessionPlugin & ListenerApi = {
     const nativeOptions = { ...options, enabled: handler != null };
     const platform = Capacitor.getPlatform();
     if (platform !== 'ios' && platform !== 'android') {
-      return runIosSetActionHandlerTurn(async () => {
+      return runListenerTurn(async () => {
         await MediaSessionNative.setActionHandler({ action }, handler);
       });
     }
@@ -84,7 +82,7 @@ const MediaSession: MediaSessionPlugin & ListenerApi = {
           nativeOptions,
         ),
       );
-    return platform === 'android' ? runAndroidActionTurn(action, apply) : runIosSetActionHandlerTurn(apply);
+    return runListenerTurn(apply);
   },
 };
 

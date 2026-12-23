@@ -41,14 +41,17 @@ test('linked legacy iOS forwards every call through replace, disable, resume and
     const second = mock(() => undefined);
     await MediaSession.setActionHandler(play, null);
     expect(targets).toHaveLength(1);
+    expect(listeners.size).toBe(0);
     await MediaSession.setActionHandler(play, first);
     await MediaSession.setActionHandler(play, second);
+    expect(listeners.size).toBe(2);
     expect(nativeCalls).toEqual([null, first, second]);
     expect(peekBridgeActionHandler('play')).toBe(second);
     tap();
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(3);
     await MediaSession.setActionHandler(play, null);
+    expect(listeners.size).toBe(0);
     expect(peekBridgeActionHandler('play')).toBeUndefined();
     tap();
     expect(second).toHaveBeenCalledTimes(3);

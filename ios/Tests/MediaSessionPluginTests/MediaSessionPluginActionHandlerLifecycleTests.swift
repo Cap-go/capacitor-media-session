@@ -295,7 +295,8 @@ final class MediaSessionNavigationTests: MediaSessionPluginActionHandlerTestCase
         plugin.perform(NSSelectorFromString("removeAllListeners:"), with: nil)
         var installed: UInt64?
         plugin.setActionHandler(makePluginCall(
-            callbackId: "new-view", methodName: "setActionHandler", options: ["action": "play"],
+            callbackId: "new-view", methodName: "setActionHandler",
+            options: ["action": "play", "expectedGeneration": 1],
             success: { result, _ in
                 let payload = result?.data as? [String: Any]
                 installed = payload?["generation"] as? UInt64
@@ -313,6 +314,50 @@ final class MediaSessionNavigationTests: MediaSessionPluginActionHandlerTestCase
             XCTAssertEqual(installed, 0)
             XCTAssertFalse(plugin.hasListeners("actionHandler"))
         }
+    }
+
+    func testUnstampedOldCallCannotAdoptNewListenerGeneration() {
+        assertUnstampedCallRejected(listenerFirst: true)
+    }
+
+    func testUnstampedRegistrationBeforeDirectListenerRejectsAfterReset() {
+        assertUnstampedCallRejected(listenerFirst: false)
+    }
+
+    private func assertUnstampedCallRejected(listenerFirst: Bool) {
+        var rejected = false
+        let pending = makePluginCall(
+            callbackId: "unstamped", methodName: "setActionHandler", options: ["action": "pause"],
+            success: { _, _ in XCTFail("Unstamped registration resolved after reset") },
+            error: { _ in rejected = true }
+        )
+        plugin.perform(NSSelectorFromString("removeAllListeners:"), with: nil)
+        if listenerFirst { addActionHandlerListener() }
+        plugin.setActionHandler(pending)
+        if !listenerFirst { addActionHandlerListener() }
+        drainMainQueue()
+        XCTAssertTrue(rejected)
+        XCTAssertTrue(fakePauseCommand.addedTokens.isEmpty)
+        registerActionHandler(action: "pause")
+        fakePauseCommand.invokeRegisteredHandlers()
+        XCTAssertEqual(receivedActions.count, 1)
+    }
+
+    func testPublicRemovalReleasesSavedDirectListener() {
+        let bridge = RecordingBridge()
+        plugin.bridge = bridge
+        let listener = makeActionHandlerListener()
+        plugin.addListener(listener)
+        bridge.saveCall(listener)
+        XCTAssertTrue(listener.keepAlive)
+        XCTAssertTrue(bridge.savedCall(withID: listener.callbackId) === listener)
+        plugin.removeAllListeners(makePluginCall(
+            callbackId: "bulk", methodName: "removeAllListeners", options: [:],
+            success: { _, _ in }, error: { _ in XCTFail("Removal failed") }
+        ))
+        XCTAssertNil(bridge.savedCall(withID: listener.callbackId))
+        XCTAssertFalse(listener.keepAlive)
+        XCTAssertFalse(plugin.hasListeners("actionHandler"))
     }
 
     func testQueuedBeforeNavigationCannotInstallPause() {

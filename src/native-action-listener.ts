@@ -6,11 +6,16 @@ type ActionListenerRegistration = {
   addListener(eventName: 'actionHandler', listenerFunc: ActionHandler): Promise<ListenerHandle>;
 };
 
+type LegacyListener = {
+  latest: Promise<ListenerHandle>;
+  previous?: Promise<ListenerHandle>;
+  delivered?: boolean;
+};
+
 type Subscription = {
   native: ActionListenerRegistration;
-  generation?: number;
   handle: Promise<ListenerHandle>;
-  legacy?: Map<MediaSessionAction, Promise<ListenerHandle>>;
+  legacy?: Map<MediaSessionAction, LegacyListener>;
 };
 
 // A new WebView starts at zero. A stale response supplies the native generation
@@ -19,12 +24,17 @@ let generation = 0;
 let bridge: ActionListenerRegistration | undefined;
 let current: Subscription | undefined;
 
+async function releaseLegacy(listener?: LegacyListener) {
+  await (await listener?.latest)?.remove();
+  await (await listener?.previous)?.remove();
+}
+
 async function resetNativeActionListeners(): Promise<void> {
   const listener = current;
   current = undefined;
   actionHandlers.clear();
   if (listener?.legacy) {
-    await Promise.all([...listener.legacy.values()].map(async (handle) => (await handle).remove()));
+    await Promise.all([...listener.legacy.values()].map(releaseLegacy));
   } else {
     await (await listener?.handle)?.remove();
   }
@@ -33,7 +43,7 @@ async function resetNativeActionListeners(): Promise<void> {
 // Capacitor copies the window event's JSON fields onto the Event itself.
 globalThis.addEventListener?.('capgoMediaSessionListenersRemoved', (event: Event & { generation?: number }) => {
   if (event.generation !== undefined) {
-    if (event.generation <= (current?.generation ?? generation)) return;
+    if (event.generation <= generation) return;
     generation = event.generation;
   }
   // Native teardown alone does not release the callback ID in the JS bridge.
@@ -52,8 +62,24 @@ export async function removeNativeActionListeners(
 
 function listen(native: ActionListenerRegistration, dispatch: ActionHandler) {
   const handle = native.addListener('actionHandler', (event) => {
-    const active = current?.legacy ? current.legacy.get(event.action) : current?.handle;
-    if (active === handle) dispatch(event);
+    if (!current?.legacy) {
+      if (current?.handle === handle) dispatch(event);
+      return;
+    }
+    const active = current.legacy.get(event.action);
+    if (active?.previous === handle) {
+      active.delivered = true;
+      dispatch(event);
+    } else if (active?.latest === handle) {
+      // Capacitor iOS visits listeners in installation order. The first message on
+      // the new ID proves it is live. Its older sibling may already have delivered it.
+      if (active.previous) {
+        void active.previous.then((old) => old.remove()).catch(() => undefined);
+        active.previous = undefined;
+        if (active.delivered) return;
+      }
+      dispatch(event);
+    }
   });
   return handle;
 }
@@ -87,26 +113,27 @@ export async function ensureNativeActionListenerWithDispatch(
     const listener = subscribe(native, dispatch);
     await listener.handle;
     if (listener !== current) continue;
-    const result = await register(listener.generation ?? generation);
+    const result = await register(generation);
+    // A held signal may have retired this listener while native was reporting a
+    // newer reset. Use the newest stamp for the replacement even in that case.
+    if (result?.resetGeneration !== undefined && result.resetGeneration > result.generation) {
+      generation = Math.max(generation, result.resetGeneration);
+      if (listener === current) await resetNativeActionListeners();
+      continue;
+    }
     if (listener === current) {
-      // A native reset may have removed the cached listener before its event reaches JS.
-      if (result?.resetGeneration !== undefined && result.resetGeneration > result.generation) {
-        generation = result.resetGeneration;
-        await resetNativeActionListeners();
-        continue;
-      }
       // The listener's installation generation already includes any earlier, undelivered resets.
-      if (result?.generation !== undefined) listener.generation = result.generation;
+      if (result?.generation !== undefined) generation = result.generation;
       else if (requireStampedListener && options) {
         const { action, enabled } = options;
         // Old iOS silently clears listeners. Rebind only the requested action after native
         // settles, keeping callback IDs for pending events on other actions intact.
         const first = !listener.legacy;
-        listener.legacy ??= new Map([[action, listener.handle]]);
+        listener.legacy ??= new Map([[action, { latest: listener.handle }]]);
         const previous = listener.legacy.get(action);
         if (!enabled) {
           listener.legacy.delete(action);
-          await (await previous)?.remove();
+          await releaseLegacy(previous);
         } else if (!first) {
           const next = listen(native, dispatch);
           const handle = await next;
@@ -114,8 +141,10 @@ export async function ensureNativeActionListenerWithDispatch(
             await handle.remove();
             continue;
           }
-          listener.legacy.set(action, next);
-          await (await previous)?.remove();
+          // A JS handle only acknowledges posting addListener. Keep one predecessor
+          // for in-flight events, even when replacements outpace native delivery.
+          listener.legacy.set(action, { latest: next, previous: previous?.latest });
+          await (await previous?.previous)?.remove();
         }
       }
       return;

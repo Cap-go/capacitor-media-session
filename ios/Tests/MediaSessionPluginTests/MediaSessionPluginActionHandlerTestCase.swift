@@ -104,7 +104,7 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
         let call = makePluginCall(
             callbackId: "set-action-\(action)-\(UUID().uuidString)",
             methodName: "setActionHandler",
-            options: ["action": action, "enabled": true],
+            options: ["action": action, "enabled": true, "expectedGeneration": Int(expectedGeneration)],
             success: { result, _ in
                 let payload = result?.data as? [String: Any]
                 XCTAssertEqual(payload?["generation"] as? UInt64, expectedGeneration)

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 import type { ActionHandler } from '../definitions';
+import type * as Plugin from '../index';
 
 import { androidBridge } from './android-bridge';
 
@@ -35,13 +36,37 @@ async function web() {
   assert.equal(installed.size, 0);
 }
 
-async function android() {
+async function android(direct: boolean) {
   const { ids, calls, context } = androidBridge();
   Object.assign(globalThis, { androidBridge: context.androidBridge, Capacitor: context.Capacitor });
   const { MediaSession } = await import('../index');
   const deliveries: number[] = [];
   const retired: ActionHandler[] = [];
   const tap = (id: string) => context.Capacitor.fromNative({ callbackId: id, success: true, save: true, data: play });
+  if (direct) {
+    await Promise.all([
+      MediaSession.removeAllListeners(),
+      MediaSession.addListener('actionHandler', () => deliveries.push(1)),
+    ]);
+    await MediaSession.setActionHandler(play, () => undefined);
+    for (const [id, entry] of context.callbacks) if (entry.methodName === 'addListener') tap(id);
+    assert.deepEqual(deliveries, [1]);
+    await MediaSession.removeAllListeners();
+    assert.equal(context.callbacks.size, 0);
+    await Promise.all([
+      MediaSession.setActionHandler(play, () => undefined),
+      MediaSession.removeAllListeners(),
+      MediaSession.setActionHandler({ action: 'pause' }, () => undefined),
+    ]);
+    assert.deepEqual(
+      ids.slice(-3).map((id) => id === '-1'),
+      [false, true, false],
+    );
+    assert.equal(context.callbacks.size, 2);
+    await MediaSession.removeAllListeners();
+    assert.equal(context.callbacks.size, 0);
+    return;
+  }
   for (let i = 0; i <= 5; i++) {
     await MediaSession.setActionHandler(play, () => deliveries.push(i));
     assert.deepEqual(
@@ -81,7 +106,9 @@ async function android() {
   console.log(JSON.stringify(calls));
 }
 
-async function delayedReset(ios: boolean) {
+async function delayedReset(ios: boolean, during: boolean) {
+  const active = new Map<string, ActionHandler>();
+  let enabled = false;
   const listeners: ActionHandler[] = [];
   let generation = 0;
   let installed = 0;
@@ -102,21 +129,29 @@ async function delayedReset(ios: boolean) {
           ],
         },
       ],
-      nativeCallback(_plugin: string, method: string, _options: object, callback: ActionHandler) {
+      nativeCallback(_plugin: string, method: string, options: { callbackId: string }, callback: ActionHandler) {
         if (method === 'addListener') {
           installed = generation;
           listeners.push(callback);
+          active.set(String(listeners.length), callback);
+        } else if (method === 'removeListener') {
+          active.delete(options.callbackId);
         }
         return String(listeners.length);
       },
       async nativePromise(_plugin: string, method: string, options: { expectedGeneration: number }) {
         if (method === 'removeAllListeners') {
-          if (ios) generation++;
+          generation++;
+          active.clear();
+          enabled = false;
           return;
         }
         expected.push(options.expectedGeneration);
         if (installed < generation) assert.equal(options.expectedGeneration, installed);
-        return { generation: installed, resetGeneration: generation };
+        enabled = options.expectedGeneration === generation && installed === generation;
+        const response = { generation: Math.min(options.expectedGeneration, installed), resetGeneration: generation };
+        if (during && expected.length === 2) signal(1);
+        return response;
       },
     },
   });
@@ -126,28 +161,39 @@ async function delayedReset(ios: boolean) {
   generation++; // Native teardown, with its signal held back.
   await MediaSession.removeAllListeners();
   await register();
-  signal(1);
+  if (!during) signal(1);
+  assert.deepEqual(expected, [0, 0, 2]);
+  assert.ok(enabled);
+  assert.deepEqual([...active.values()], [listeners.at(-1)]);
   listeners.forEach((handler) => handler(play));
   assert.equal(deliveries, 1);
-  assert.equal(listeners.length, 2);
+  // Include retired callbacks to check stale dispatch as well as native installation.
+  assert.equal(listeners.length, 3);
+  active.clear();
   signal(++generation);
   listeners.forEach((handler) => handler(play));
   assert.equal(deliveries, 1);
 
   await register();
   generation++; // Native-only reset clears the listener, but its event is still in flight.
+  active.clear();
   listeners.length = 0;
   await register();
   signal(generation);
+  assert.ok(enabled);
   assert.equal(listeners.length, 1);
+  assert.deepEqual([...active.values()], listeners);
   listeners.forEach((handler) => handler(play));
   assert.equal(deliveries, 2);
   assert.deepEqual(expected.slice(-3), [generation - 1, generation - 1, generation]);
 }
 
-async function legacyIos(passthrough: boolean) {
+async function legacyIos(scenario: string) {
+  const captured: string[] = [];
+  let targets = 0;
   let listener = '';
   let pending = '';
+  let beforeBulk: number | undefined;
   const active = new Set<string>();
   let deliveries = 0;
   const receive = (callbackId: string) =>
@@ -159,6 +205,7 @@ async function legacyIos(passthrough: boolean) {
     window: { XMLHttpRequest: class {} },
     document: { addEventListener() {}, removeEventListener() {} },
     navigator: {},
+    callbacks: new Map(),
     webkit: { messageHandlers: { bridge: { postMessage } } },
     Capacitor: {
       PluginHeaders: [
@@ -189,19 +236,70 @@ async function legacyIos(passthrough: boolean) {
     }
     if (methodName === 'removeListener') active.delete(options.callbackId);
     if (methodName === 'setActionHandler' || methodName === 'removeAllListeners') {
+      if (methodName === 'removeAllListeners') {
+        beforeBulk = active.size;
+        active.clear();
+      }
       if (pending) receive(pending);
       context.Capacitor.fromNative({ callbackId, success: true });
+      // Snapshot immediately after resolve, before the next addListener reaches native.
+      if (methodName === 'setActionHandler' && ++targets === 2 && scenario.includes('same')) {
+        for (let i = 0; i < targets; i++) captured.push(...active);
+      }
     }
   }
   const bridge = new URL(
     '../../node_modules/@capacitor/ios/Sources/Capacitor/assets/native-bridge.js',
     import.meta.url,
   );
-  runInNewContext(readFileSync(bridge, 'utf8'), context);
+  const source = readFileSync(bridge, 'utf8');
+  runInNewContext(source.replace('const callbacks = new Map();', 'const callbacks = globalThis.callbacks;'), context);
   Object.assign(globalThis, { webkit: context.webkit, Capacitor: context.Capacitor });
-  const { MediaSession } = await import('../index');
+  const baseline = scenario.endsWith('main');
+  const { MediaSession } = (baseline ? await import('./released') : await import('../index')) as typeof Plugin;
   const onPlay = () => deliveries++;
-  if (passthrough) {
+  const counts = (expected: number) => {
+    assert.equal(active.size, expected);
+    assert.equal(context.callbacks.size, expected);
+  };
+  if (scenario.includes('same')) {
+    if (baseline) await MediaSession.addListener('actionHandler', onPlay);
+    await MediaSession.setActionHandler(play, () => assert.fail('superseded handler'));
+    const old = listener;
+    await MediaSession.setActionHandler(play, onPlay);
+    assert.deepEqual(captured, [old, old]);
+    captured.forEach(receive);
+    assert.equal(deliveries, 2);
+    if (!baseline) {
+      counts(2);
+      for (let i = 0; i < 100; i++) {
+        await MediaSession.setActionHandler(play, onPlay);
+        counts(2);
+        if (i % 2 === 0) {
+          await MediaSession.setActionHandler(play, null);
+          counts(0);
+          await MediaSession.setActionHandler(play, onPlay);
+          counts(1);
+        }
+      }
+      active.forEach(receive);
+      assert.equal(deliveries, 3);
+      await MediaSession.setActionHandler({ action: 'pause' }, null);
+      counts(1);
+      await MediaSession.setActionHandler(play, null);
+      counts(0);
+    }
+    await MediaSession.removeAllListeners();
+    counts(0);
+    return;
+  }
+  if (scenario.endsWith('direct')) {
+    await Promise.all([MediaSession.removeAllListeners(), MediaSession.addListener('actionHandler', onPlay)]);
+    await MediaSession.setActionHandler(play, () => undefined);
+    active.forEach(receive);
+    await MediaSession.removeAllListeners();
+    counts(0);
+  } else if (scenario.endsWith('passthrough')) {
     const handle = await MediaSession.addListener('actionHandler', onPlay);
     receive(listener);
     await handle.remove();
@@ -214,14 +312,16 @@ async function legacyIos(passthrough: boolean) {
     assert.equal(deliveries, 1);
     assert.ok(active.has(pending));
     pending = '';
+    counts(2);
     await MediaSession.removeAllListeners();
+    assert.equal(beforeBulk, 0);
   }
   assert.equal(deliveries, 1);
   assert.equal(active.size, 0);
 }
 
 const scenario = process.argv[2];
-if (scenario.startsWith('ios-legacy')) await legacyIos(scenario.endsWith('passthrough'));
+if (scenario.startsWith('ios-legacy')) await legacyIos(scenario);
 else if (scenario === 'web') await web();
-else if (scenario === 'android') await android();
-else await delayedReset(scenario === 'ios-reset');
+else if (scenario === 'android' || scenario === 'android-direct') await android(scenario === 'android-direct');
+else await delayedReset(scenario.startsWith('ios'), scenario.endsWith('during'));

@@ -79,6 +79,13 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     func resetListeners(_ call: CAPPluginCall, onMain: Bool) {
         remoteCommandGenerationLock.lock()
         let removed = hasListeners("actionHandler")
+        // Capacitor clears the listener arrays separately from its saved calls.
+        for case let listeners as [CAPPluginCall] in eventListeners?.allValues ?? [] {
+            for listener in listeners {
+                listener.keepAlive = false
+                bridge?.releaseCall(listener)
+            }
+        }
         super.removeAllListeners(call)
         remoteCommandConfigurationGeneration &+= 1
         let generation = remoteCommandConfigurationGeneration

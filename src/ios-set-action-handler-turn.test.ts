@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
+import { runListenerTurn } from './action-handler-state';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 describe('ios-set-action-handler-turn', () => {
@@ -16,12 +16,12 @@ describe('ios-set-action-handler-turn', () => {
       releaseFirst = resolve;
     });
 
-    const first = runIosSetActionHandlerTurn(async () => {
+    const first = runListenerTurn(async () => {
       await firstBlocked;
       order.push(1);
       return 'a';
     });
-    const second = runIosSetActionHandlerTurn(async () => {
+    const second = runListenerTurn(async () => {
       order.push(2);
       return 'b';
     });

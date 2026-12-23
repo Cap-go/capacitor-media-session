@@ -23,10 +23,11 @@ final class RecordingBridge: NSObject, CAPBridgeProtocol {
     var statusBarAnimation: UIStatusBarAnimation = .none
 
     func plugin(withName: String) -> CAPPlugin? { nil }
-    func saveCall(_ call: CAPPluginCall) {}
-    func savedCall(withID: String) -> CAPPluginCall? { nil }
-    func releaseCall(_ call: CAPPluginCall) {}
-    func releaseCall(withID: String) {}
+    private var saved: [String: CAPPluginCall] = [:]
+    func saveCall(_ call: CAPPluginCall) { saved[call.callbackId] = call }
+    func savedCall(withID: String) -> CAPPluginCall? { saved[withID] }
+    func releaseCall(_ call: CAPPluginCall) { releaseCall(withID: call.callbackId) }
+    func releaseCall(withID: String) { saved.removeValue(forKey: withID) }
     func evalWithPlugin(_ plugin: CAPPlugin, js script: String) {}
     func eval(js script: String) {}
     func triggerJSEvent(eventName: String, target: String) {}

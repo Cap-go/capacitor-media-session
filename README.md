@@ -169,6 +169,12 @@ After a JavaScript-only update, older iOS binaries can deliver duplicate events
 because they keep adding targets across registrations and WebView reloads.
 Older Android binaries can retain callbacks after a native listener reset.
 
+The current JS wrapper stamps native registrations with the listener generation.
+Updated binaries treat unstamped calls from older JS or direct bridge clients as
+generation zero. After a listener reset or navigation, those calls cannot register
+actions, even with a new listener. This prevents queued calls from a previous
+WebView from enabling actions. Use the current wrapper to register again.
+
 On iOS, the plugin leaves a command's enabled state alone if it was already enabled
 at first registration. Otherwise the plugin enables it and restores it to disabled
 on unregister, listener reset or plugin release. iOS cannot distinguish a later host

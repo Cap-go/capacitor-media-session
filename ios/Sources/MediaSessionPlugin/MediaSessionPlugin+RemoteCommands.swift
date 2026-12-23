@@ -12,7 +12,12 @@ extension MediaSessionPlugin {
 
         let enabled = call.getBool("enabled") ?? true
         let (installed, generationAtEnqueue) = listenerSnapshot()
-        let expected = call.getInt("expectedGeneration").flatMap(UInt64.init(exactly:)) ?? installed
+        let stamp = call.getInt("expectedGeneration").flatMap(UInt64.init(exactly:))
+        guard stamp != nil || generationAtEnqueue == 0 else {
+            call.reject("expectedGeneration is required after a listener reset")
+            return
+        }
+        let expected = stamp ?? 0
         DispatchQueue.main.async {
             #if DEBUG
             self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)

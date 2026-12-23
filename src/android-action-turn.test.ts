@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { runAndroidActionTurn, runAndroidListenerReset } from './android-action-turn';
+import { runListenerTurn } from './action-handler-state';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 describe('android-action-turn', () => {
@@ -16,11 +16,11 @@ describe('android-action-turn', () => {
       releaseFirst = resolve;
     });
 
-    const first = runAndroidActionTurn('play', async () => {
+    const first = runListenerTurn(async () => {
       await firstBlocked;
       order.push(1);
     });
-    const second = runAndroidActionTurn('play', async () => {
+    const second = runListenerTurn(async () => {
       order.push(2);
     });
 
@@ -38,22 +38,22 @@ describe('android-action-turn', () => {
       calls.push(action);
     };
     await Promise.all([
-      runAndroidActionTurn('play', record('play')),
-      runAndroidListenerReset(record('reset')),
-      runAndroidActionTurn('pause', record('pause')),
+      runListenerTurn(record('play')),
+      runListenerTurn(record('reset')),
+      runListenerTurn(record('pause')),
     ]);
     expect(calls).toEqual(['play', 'reset', 'pause']);
   });
 
   test('reset waits for queued registrations on the same action', async () => {
     const calls: string[] = [];
-    const first = runAndroidActionTurn('play', async () => {
+    const first = runListenerTurn(async () => {
       calls.push('first');
     });
-    const queued = runAndroidActionTurn('play', async () => {
+    const queued = runListenerTurn(async () => {
       calls.push('queued');
     });
-    const reset = runAndroidListenerReset(async () => {
+    const reset = runListenerTurn(async () => {
       calls.push('reset');
     });
     await Promise.all([first, queued, reset]);

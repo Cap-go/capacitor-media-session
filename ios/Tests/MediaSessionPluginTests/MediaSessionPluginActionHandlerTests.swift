@@ -68,6 +68,21 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         XCTAssertEqual(receivedActions.first?["seekTime"] as? Double, 42.5)
     }
 
+    func testAllProductionCommandMappings() {
+        let center = MPRemoteCommandCenter.shared()
+        let mappings: [(String, MPRemoteCommand)] = [
+            ("play", center.playCommand), ("pause", center.pauseCommand),
+            ("nexttrack", center.nextTrackCommand), ("previoustrack", center.previousTrackCommand),
+            ("seekforward", center.skipForwardCommand), ("seekbackward", center.skipBackwardCommand),
+            ("stop", center.stopCommand), ("seekto", center.changePlaybackPositionCommand)
+        ]
+        plugin.testingRemoteCommandForAction = nil
+        for (action, command) in mappings {
+            registerActionHandler(action: action)
+            XCTAssertTrue(plugin.actionTargetTokens[action]?.command === command, action)
+        }
+    }
+
     func testProductionPauseMapping() {
         plugin.testingRemoteCommandForAction = nil
         registerActionHandler(action: "pause")

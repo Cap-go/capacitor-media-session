@@ -84,6 +84,84 @@ public class MediaSessionPluginActionCallbackTest {
     }
 
     @Test
+    public void unstampedOldListenerRegistrationCannotAdoptCurrentGeneration() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        JSObject options = new JSObject();
+        options.put("action", "pause");
+        PluginCall old = MediaSessionPluginTestCalls.listenerCall(options);
+        plugin.removeAllListeners();
+        addActionListener(plugin);
+        plugin.setActionHandlerListener(old);
+        assertFalse(plugin.hasActionHandler("pause"));
+    }
+
+    @Test
+    public void unstampedCallbackCannotRegisterAfterReset() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        PluginCall pending = MediaSessionPluginTestCalls.callbackActionCall("old-page", options);
+        plugin.removeAllListeners();
+        addActionListener(plugin);
+        plugin.setActionHandler(pending);
+        assertFalse(plugin.hasActionHandler("play"));
+        assertFalse(pending.isKeptAlive());
+    }
+
+    @Test
+    public void resetDuringKeepAlivePreventsCallbackInsertion() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        PluginCall pending = spy(MediaSessionPluginTestCalls.callbackActionCall("pending", options));
+        doAnswer((invocation) -> {
+            invocation.callRealMethod();
+            plugin.removeAllListeners();
+            return null;
+        })
+            .when(pending)
+            .setKeepAlive(true);
+        plugin.setActionHandler(pending);
+        verify(pending).setKeepAlive(true);
+        assertFalse(plugin.hasActionHandler("play"));
+        assertFalse(pending.isKeptAlive());
+        plugin.removeAllListeners();
+        verify(bridge, never()).releaseCall(pending);
+    }
+
+    @Test
+    public void publicRemovalReleasesSavedDirectListenerOnce() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        PluginCall listener = addActionListener(plugin);
+        bridge.saveCall(listener);
+        assertTrue(listener.isKeptAlive());
+        plugin.removeAllListeners(MediaSessionPluginTestCalls.listenerCall(new JSObject()));
+        assertFalse(listener.isKeptAlive());
+        plugin.removeAllListeners(MediaSessionPluginTestCalls.listenerCall(new JSObject()));
+        verify(bridge).releaseCall(listener);
+    }
+
+    @Test
+    public void individualRemovalRetiresListenerBeforeBulkRemoval() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        PluginCall listener = addActionListener(plugin);
+        org.mockito.Mockito.when(bridge.getSavedCall(listener.getCallbackId())).thenReturn(listener);
+        JSObject remove = new JSObject();
+        remove.put("eventName", "actionHandler");
+        remove.put("callbackId", listener.getCallbackId());
+        plugin.removeListener(MediaSessionPluginTestCalls.listenerCall(remove));
+        verify(bridge).releaseCall(listener);
+        plugin.removeAllListeners(MediaSessionPluginTestCalls.listenerCall(new JSObject()));
+        verify(bridge).releaseCall(listener);
+    }
+
+    @Test
     public void queuedBeforeNavigationCannotInstallPlay() {
         MediaSessionPlugin plugin = new MediaSessionPlugin();
         addActionListener(plugin);
@@ -169,6 +247,7 @@ public class MediaSessionPluginActionCallbackTest {
         assertFalse(plugin.hasActionHandler("play"));
 
         PluginCall newListener = addActionListener(plugin);
+        options.put("expectedGeneration", 1);
         plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
         JSObject event = new JSObject();
         plugin.actionCallback("play", event);
@@ -202,6 +281,7 @@ public class MediaSessionPluginActionCallbackTest {
         plugin.removeAllListeners();
         JSObject options = new JSObject();
         options.put("action", "play");
+        options.put("expectedGeneration", 2);
         PluginCall call = spy(MediaSessionPluginTestCalls.listenerCall(options));
         plugin.setActionHandlerListener(call);
         org.mockito.ArgumentCaptor<JSObject> result = org.mockito.ArgumentCaptor.forClass(JSObject.class);

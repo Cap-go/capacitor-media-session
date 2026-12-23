@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'bun:test';
 
-import { runAndroidActionTurn } from './android-action-turn';
+import { runListenerTurn } from './action-handler-state';
 import { legacyAndroidActions } from './android-legacy-action-callbacks';
 import type { ActionHandler } from './definitions';
 
@@ -73,7 +73,7 @@ test('legacy registration and callback release serialize per action', async () =
       },
     };
   });
-  const set = () => runAndroidActionTurn('play', () => actions.set(play, () => undefined));
+  const set = () => runListenerTurn(() => actions.set(play, () => undefined));
   const pending = [set(), set()];
   expect(order).toEqual([]);
   releaseFirst();

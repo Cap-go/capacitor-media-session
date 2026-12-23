@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,6 +46,7 @@ public class MediaSessionPlugin extends Plugin {
     private double position = 0.0;
     private double playbackRate = 1.0;
 
+    private final Map<String, PluginCall> listenerCalls = new HashMap<>();
     private long listenerGeneration;
     private long actionListenerGeneration;
     private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
@@ -313,20 +315,31 @@ public class MediaSessionPlugin extends Plugin {
         boolean enabled = call.getBoolean("enabled", true);
         boolean legacyNullHandlerRemoval = !hasEnabledOption && PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId());
 
-        if (!enabled || legacyNullHandlerRemoval) {
-            clearActionHandler(action);
-            resolveCallIfTracked(call);
+        boolean register = enabled && !legacyNullHandlerRemoval;
+        if (register) {
+            call.setKeepAlive(true);
+        }
+        // Validate after setKeepAlive so a reset during callback preparation also wins.
+        synchronized (this) {
+            if (options.optLong("expectedGeneration", 0) != listenerGeneration) {
+                call.setKeepAlive(false);
+                if (!PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId())) {
+                    call.reject("Stale media session callback generation");
+                }
+                return;
+            }
+            if (register) {
+                actionHandlers.put(action, Boolean.TRUE);
+                PluginCall previous = callbackActionHandlers.put(action, call);
+                if (previous != null && previous != call) {
+                    previous.release(getBridge());
+                }
+            } else {
+                clearActionHandler(action);
+                resolveCallIfTracked(call);
+            }
             updateServiceActionsIfNeeded();
-            return;
         }
-
-        call.setKeepAlive(true);
-        actionHandlers.put(action, Boolean.TRUE);
-        PluginCall previous = callbackActionHandlers.put(action, call);
-        if (previous != null && previous != call) {
-            previous.release(getBridge());
-        }
-        updateServiceActionsIfNeeded();
     }
 
     @Override
@@ -336,6 +349,14 @@ public class MediaSessionPlugin extends Plugin {
             actionListenerGeneration = listenerGeneration;
         }
         super.addListener(call);
+        listenerCalls.put(call.getCallbackId(), call);
+    }
+
+    @Override
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    public synchronized void removeListener(PluginCall call) {
+        super.removeListener(call);
+        listenerCalls.remove(call.getString("callbackId"));
     }
 
     @PluginMethod
@@ -346,7 +367,7 @@ public class MediaSessionPlugin extends Plugin {
             return;
         }
 
-        long expected = call.getData().optLong("expectedGeneration", actionListenerGeneration);
+        long expected = call.getData().optLong("expectedGeneration", 0);
         JSObject result = new JSObject();
         result.put("generation", Math.min(expected, actionListenerGeneration));
         result.put("resetGeneration", listenerGeneration);
@@ -390,7 +411,13 @@ public class MediaSessionPlugin extends Plugin {
 
     @Override
     @PluginMethod
-    public void removeAllListeners(PluginCall call) {
+    public synchronized void removeAllListeners(PluginCall call) {
+        // Bridge.reset clears saved calls itself. Public removal only clears event listeners.
+        if (getBridge() != null) {
+            for (PluginCall listener : listenerCalls.values()) {
+                listener.release(getBridge());
+            }
+        }
         removeAllListeners();
         call.resolve();
     }
@@ -399,6 +426,7 @@ public class MediaSessionPlugin extends Plugin {
     public synchronized void removeAllListeners() {
         boolean removed = hasListeners("actionHandler");
         super.removeAllListeners();
+        listenerCalls.clear();
         listenerGeneration++;
         actionHandlers.clear();
         for (PluginCall callback : callbackActionHandlers.values()) {
