@@ -27,7 +27,7 @@ test('linked legacy iOS forwards every call through replace, disable, resume and
     // origin/main reads only action, adds a target every time and resolves with no payload.
     async setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null) {
       const { action } = options;
-      expect(options).toEqual({ action: 'play', enabled: handler !== null });
+      expect(options).toEqual({ action: 'play', enabled: handler !== null, expectedGeneration: 0 });
       nativeCalls.push(handler);
       targets.push(() => listeners.forEach((listener) => listener({ action })));
     },

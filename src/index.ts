@@ -11,20 +11,24 @@ import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commi
 import type { MediaSessionWeb } from './web';
 
 type Registration = { generation: number; resetGeneration?: number };
-type NativeActionHandlerOptions = ActionHandlerOptions & { enabled: boolean };
-
-type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler'> & {
-  setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void | Registration>;
+type NativeActionHandlerOptions = ActionHandlerOptions & { enabled: boolean; expectedGeneration: number };
+type ListenerApi = {
   addListener(eventName: 'actionHandler', listenerFunc: ActionHandler): Promise<{ remove: () => Promise<void> }>;
-  setActionHandlerListener(options: NativeActionHandlerOptions): Promise<Registration>;
 };
+
+type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler'> &
+  ListenerApi & {
+    setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void | Registration>;
+    setActionHandlerListener(options: NativeActionHandlerOptions): Promise<Registration>;
+  };
 
 let web: Promise<MediaSessionWeb> | undefined;
 const loadWeb = () => (web ??= import('./web').then((m) => new m.MediaSessionWeb()));
 const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSession', { web: loadWeb, ios: loadWeb });
 const android = legacyAndroidActions(MediaSessionNative.setActionHandler as LegacyRegister);
 
-const MediaSession: MediaSessionPlugin = {
+const MediaSession: MediaSessionPlugin & ListenerApi = {
+  addListener: (event, listener) => MediaSessionNative.addListener(event, listener),
   setMetadata: (options) => MediaSessionNative.setMetadata(options),
   setPlaybackState: (options) => MediaSessionNative.setPlaybackState(options),
   setPositionState: (options) => MediaSessionNative.setPositionState(options),
@@ -51,10 +55,11 @@ const MediaSession: MediaSessionPlugin = {
       });
     }
 
-    const register = async () => {
+    const register = async (expectedGeneration: number) => {
+      const stamped = { ...nativeOptions, expectedGeneration };
       if (platform === 'android') {
         try {
-          return await MediaSessionNative.setActionHandlerListener(nativeOptions);
+          return await MediaSessionNative.setActionHandlerListener(stamped);
         } catch (error) {
           // A live update may run on a binary with only the callback method.
           const failure = error as { code?: string; message?: string };
@@ -67,7 +72,7 @@ const MediaSession: MediaSessionPlugin = {
         }
         return android.set(nativeOptions, handler);
       }
-      return MediaSessionNative.setActionHandler(nativeOptions, handler);
+      return MediaSessionNative.setActionHandler(stamped, handler);
     };
     const apply = () =>
       commitBridgeActionHandlerAfterNative(action, handler, () =>
@@ -76,6 +81,7 @@ const MediaSession: MediaSessionPlugin = {
           dispatchBridgeActionHandler,
           register,
           platform === 'ios',
+          nativeOptions,
         ),
       );
     return platform === 'android' ? runAndroidActionTurn(action, apply) : runIosSetActionHandlerTurn(apply);

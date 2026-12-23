@@ -3,6 +3,7 @@ import MediaPlayer
 
 struct RemoteCommandTarget {
     let command: RemoteCommandRegistering
+    let registration: UUID
     let token: Any
     #if DEBUG
     let handler: (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus
@@ -10,8 +11,10 @@ struct RemoteCommandTarget {
 
     init(
         command: RemoteCommandRegistering,
+        registration: UUID,
         handler: @escaping (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus
     ) {
+        self.registration = registration
         self.command = command
         token = command.registerTarget(handler: handler)
         #if DEBUG

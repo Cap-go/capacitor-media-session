@@ -9,6 +9,7 @@ final class NowPlayingInfoMutatorTests: XCTestCase {
         var state: [String: Any] = [
             MPMediaItemPropertyTitle: "Episode 1",
             MPMediaItemPropertyArtist: "Podcast",
+            MPMediaItemPropertyAlbumTitle: "Season 1",
             MPMediaItemPropertyArtwork: artwork,
             MPNowPlayingInfoPropertyPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: 12.0
@@ -24,6 +25,7 @@ final class NowPlayingInfoMutatorTests: XCTestCase {
 
         XCTAssertNil(state[MPMediaItemPropertyTitle])
         XCTAssertNil(state[MPMediaItemPropertyArtist])
+        XCTAssertNil(state[MPMediaItemPropertyAlbumTitle])
         XCTAssertNil(state[MPMediaItemPropertyArtwork])
         XCTAssertEqual(state[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1.0)
         XCTAssertEqual(state[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, 12.0)

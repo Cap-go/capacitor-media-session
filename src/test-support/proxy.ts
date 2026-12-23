@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 import type { ActionHandler } from '../definitions';
 
@@ -84,6 +86,7 @@ async function delayedReset(ios: boolean) {
   let generation = 0;
   let installed = 0;
   let deliveries = 0;
+  const expected: number[] = [];
   const signal = (value: number) =>
     globalThis.dispatchEvent(Object.assign(new Event('capgoMediaSessionListenersRemoved'), { generation: value }));
   Object.assign(globalThis, ios ? { webkit: { messageHandlers: { bridge: {} } } } : { androidBridge: {} }, {
@@ -106,11 +109,13 @@ async function delayedReset(ios: boolean) {
         }
         return String(listeners.length);
       },
-      async nativePromise(_plugin: string, method: string) {
+      async nativePromise(_plugin: string, method: string, options: { expectedGeneration: number }) {
         if (method === 'removeAllListeners') {
           if (ios) generation++;
           return;
         }
+        expected.push(options.expectedGeneration);
+        if (installed < generation) assert.equal(options.expectedGeneration, installed);
         return { generation: installed, resetGeneration: generation };
       },
     },
@@ -137,9 +142,86 @@ async function delayedReset(ios: boolean) {
   assert.equal(listeners.length, 1);
   listeners.forEach((handler) => handler(play));
   assert.equal(deliveries, 2);
+  assert.deepEqual(expected.slice(-3), [generation - 1, generation - 1, generation]);
+}
+
+async function legacyIos(passthrough: boolean) {
+  let listener = '';
+  let pending = '';
+  const active = new Set<string>();
+  let deliveries = 0;
+  const receive = (callbackId: string) =>
+    context.Capacitor.fromNative({ callbackId, success: true, save: true, data: play });
+  const context = {
+    console,
+    HTMLDocument: class {},
+    Document: class {},
+    window: { XMLHttpRequest: class {} },
+    document: { addEventListener() {}, removeEventListener() {} },
+    navigator: {},
+    webkit: { messageHandlers: { bridge: { postMessage } } },
+    Capacitor: {
+      PluginHeaders: [
+        {
+          name: 'MediaSession',
+          methods: [
+            { name: 'addListener' },
+            { name: 'removeListener' },
+            { name: 'removeAllListeners', rtype: 'promise' },
+            { name: 'setActionHandler', rtype: 'promise' },
+          ],
+        },
+      ],
+    } as any,
+  };
+  function postMessage({
+    methodName,
+    callbackId,
+    options,
+  }: {
+    methodName: string;
+    callbackId: string;
+    options: { callbackId: string };
+  }) {
+    if (methodName === 'addListener') {
+      listener = callbackId;
+      active.add(listener);
+    }
+    if (methodName === 'removeListener') active.delete(options.callbackId);
+    if (methodName === 'setActionHandler' || methodName === 'removeAllListeners') {
+      if (pending) receive(pending);
+      context.Capacitor.fromNative({ callbackId, success: true });
+    }
+  }
+  const bridge = new URL(
+    '../../node_modules/@capacitor/ios/Sources/Capacitor/assets/native-bridge.js',
+    import.meta.url,
+  );
+  runInNewContext(readFileSync(bridge, 'utf8'), context);
+  Object.assign(globalThis, { webkit: context.webkit, Capacitor: context.Capacitor });
+  const { MediaSession } = await import('../index');
+  const onPlay = () => deliveries++;
+  if (passthrough) {
+    const handle = await MediaSession.addListener('actionHandler', onPlay);
+    receive(listener);
+    await handle.remove();
+    receive(listener);
+  } else {
+    await MediaSession.setActionHandler(play, onPlay);
+    assert.ok(listener);
+    pending = listener;
+    await MediaSession.setActionHandler({ action: 'pause' }, () => assert.fail('wrong action'));
+    assert.equal(deliveries, 1);
+    assert.ok(active.has(pending));
+    pending = '';
+    await MediaSession.removeAllListeners();
+  }
+  assert.equal(deliveries, 1);
+  assert.equal(active.size, 0);
 }
 
 const scenario = process.argv[2];
-if (scenario === 'web') await web();
+if (scenario.startsWith('ios-legacy')) await legacyIos(scenario.endsWith('passthrough'));
+else if (scenario === 'web') await web();
 else if (scenario === 'android') await android();
 else await delayedReset(scenario === 'ios-reset');

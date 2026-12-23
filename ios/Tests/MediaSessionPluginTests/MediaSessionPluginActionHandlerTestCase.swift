@@ -61,7 +61,7 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
         plugin.addListener(makeActionHandlerListener())
     }
 
-    private func makeActionHandlerListener() -> CAPPluginCall {
+    func makeActionHandlerListener() -> CAPPluginCall {
         makePluginCall(
             callbackId: "action-handler-test-listener",
             methodName: "addListener",
@@ -98,8 +98,8 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
 
     func registerActionHandler(action: String, afterBackgroundReset reset: CAPPluginCall? = nil) {
         let expectedGeneration = reset == nil
-            ? plugin.actionListenerGeneration
-            : plugin.snapshotRemoteCommandGeneration() + 1
+            ? plugin.listenerSnapshot().installed
+            : plugin.listenerSnapshot().reset + 1
         let settled = expectation(description: "register \(action)")
         let call = makePluginCall(
             callbackId: "set-action-\(action)-\(UUID().uuidString)",
@@ -108,7 +108,7 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
             success: { result, _ in
                 let payload = result?.data as? [String: Any]
                 XCTAssertEqual(payload?["generation"] as? UInt64, expectedGeneration)
-                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, self.plugin.snapshotRemoteCommandGeneration())
+                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, self.plugin.listenerSnapshot().reset)
                 settled.fulfill()
             },
             error: { _ in

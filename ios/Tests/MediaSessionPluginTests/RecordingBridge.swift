@@ -2,9 +2,11 @@ import Capacitor
 import WebKit
 
 final class RecordingBridge: NSObject, CAPBridgeProtocol {
+    var onSignal: (() -> Void)?
     private(set) var signals: [String] = []
 
     func triggerWindowJSEvent(eventName: String, data: String) {
+        onSignal?()
         signals.append(eventName + data)
     }
 

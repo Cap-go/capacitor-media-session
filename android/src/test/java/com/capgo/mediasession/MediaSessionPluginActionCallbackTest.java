@@ -50,6 +50,62 @@ public class MediaSessionPluginActionCallbackTest {
     }
 
     @Test
+    public void listenerInstalledDuringResetSurvivesOrReportsStale() {
+        class InterleavedPlugin extends MediaSessionPlugin {
+
+            PluginCall installed;
+
+            @Override
+            protected boolean hasListeners(String event) {
+                boolean hadListeners = super.hasListeners(event);
+                if (installed == null) {
+                    installed = addActionListener(this);
+                }
+                return hadListeners;
+            }
+        }
+        InterleavedPlugin plugin = new InterleavedPlugin();
+        plugin.setBridge(mock(Bridge.class));
+        plugin.removeAllListeners();
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        PluginCall call = spy(MediaSessionPluginTestCalls.listenerCall(options));
+        plugin.setActionHandlerListener(call);
+        org.mockito.ArgumentCaptor<JSObject> result = org.mockito.ArgumentCaptor.forClass(JSObject.class);
+        verify(call).resolve(result.capture());
+        JSObject stamp = result.getValue();
+        plugin.actionCallback("play");
+        if (stamp.getInteger("generation").equals(stamp.getInteger("resetGeneration"))) {
+            verify(plugin.installed).resolve(any(JSObject.class));
+        } else {
+            assertTrue(stamp.getInteger("generation") < stamp.getInteger("resetGeneration"));
+            verify(plugin.installed, never()).resolve(any(JSObject.class));
+        }
+    }
+
+    @Test
+    public void queuedBeforeNavigationCannotInstallPlay() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        addActionListener(plugin);
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        options.put("expectedGeneration", 0);
+        PluginCall pending = spy(MediaSessionPluginTestCalls.listenerCall(options));
+        plugin.removeAllListeners();
+        plugin.setActionHandlerListener(pending);
+        assertFalse(plugin.hasActionHandler("play"));
+        addActionListener(plugin);
+        plugin.setActionHandlerListener(pending);
+        assertFalse(plugin.hasActionHandler("play"));
+        org.mockito.ArgumentCaptor<JSObject> results = org.mockito.ArgumentCaptor.forClass(JSObject.class);
+        verify(pending, org.mockito.Mockito.times(2)).resolve(results.capture());
+        for (JSObject result : results.getAllValues()) {
+            assertEquals(0, result.getInteger("generation").intValue());
+            assertEquals(1, result.getInteger("resetGeneration").intValue());
+        }
+    }
+
+    @Test
     public void removeAllListenersIsExposedToBridge() throws NoSuchMethodException {
         assertTrue(MediaSessionPlugin.class.getMethod("removeAllListeners", PluginCall.class).isAnnotationPresent(PluginMethod.class));
     }
@@ -132,7 +188,7 @@ public class MediaSessionPluginActionCallbackTest {
         verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved", "{\"generation\":1}");
         addActionListener(plugin);
         plugin.removeAllListeners();
-        verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved", "{\"generation\":2}");
+        verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved", "{\"generation\":3}");
         org.mockito.Mockito.verifyNoMoreInteractions(bridge);
     }
 

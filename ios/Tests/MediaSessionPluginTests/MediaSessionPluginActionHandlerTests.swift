@@ -17,7 +17,7 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         )
         plugin.removeAllListeners(reset)
         addActionHandlerListener()
-        plugin.resetListenersFromBridge(reset)
+        plugin.resetListeners(reset, onMain: false)
         plugin.removeAllListeners(reset)
         XCTAssertEqual(bridge.signals, [
             #"capgoMediaSessionListenersRemoved{"generation":1}"#,
@@ -52,6 +52,26 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         }
         XCTAssertEqual(completed, ["new", "old"])
         XCTAssertEqual(plugin.nowPlayingInfo[MPMediaItemPropertyTitle] as? String, "New")
+    }
+
+    func testSeekToDeliversPositionAsSeekTime() throws {
+        // MediaPlayer exposes no public event initializer. Supply only the property read by the handler.
+        final class PositionEvent: MPChangePlaybackPositionCommandEvent {
+            override var positionTime: TimeInterval { 42.5 }
+        }
+        let event = try XCTUnwrap(class_createInstance(PositionEvent.self, 0) as? PositionEvent)
+        registerActionHandler(action: "seekto")
+        let target = try XCTUnwrap(plugin.actionTargetTokens["seekto"])
+        XCTAssertEqual(target.handler(event), .success)
+        XCTAssertEqual(receivedActions.count, 1)
+        XCTAssertEqual(receivedActions.first?["action"] as? String, "seekto")
+        XCTAssertEqual(receivedActions.first?["seekTime"] as? Double, 42.5)
+    }
+
+    func testProductionPauseMapping() {
+        plugin.testingRemoteCommandForAction = nil
+        registerActionHandler(action: "pause")
+        XCTAssertTrue(plugin.actionTargetTokens["pause"]?.command === MPRemoteCommandCenter.shared().pauseCommand)
     }
 
     func testInitialRegistrationDeliversViaSharedPlayCommand() throws {
@@ -197,7 +217,7 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
         XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
 
-        plugin.testingInvokeRemoteCommand("play")
+        _ = plugin.actionTargetTokens["play"]?.handler(nil)
         XCTAssertTrue(receivedActions.isEmpty)
     }
 

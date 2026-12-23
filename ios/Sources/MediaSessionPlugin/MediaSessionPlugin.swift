@@ -29,19 +29,22 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var testingRemoteCommandForAction: ((String) -> RemoteCommandRegistering?)?
     #endif
 
-    func snapshotRemoteCommandGeneration() -> UInt64 {
+    func listenerSnapshot() -> (installed: UInt64, reset: UInt64) {
         remoteCommandGenerationLock.lock()
         defer { remoteCommandGenerationLock.unlock() }
-        return remoteCommandConfigurationGeneration
+        return (actionListenerGeneration, remoteCommandConfigurationGeneration)
     }
 
-    @discardableResult
-    func bumpRemoteCommandConfigurationGeneration() -> UInt64 {
+    #if DEBUG
+    func testingTearDownAllRemoteCommandTargets() {
         remoteCommandGenerationLock.lock()
-        defer { remoteCommandGenerationLock.unlock() }
         remoteCommandConfigurationGeneration &+= 1
-        return remoteCommandConfigurationGeneration
+        // Unlike a bridge reset this test teardown retains the listener.
+        actionListenerGeneration = remoteCommandConfigurationGeneration
+        remoteCommandGenerationLock.unlock()
+        tearDownAllRemoteCommandTargets()
     }
+    #endif
 
     deinit {
         let tokensByAction = actionTargetTokens
@@ -58,47 +61,39 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     // A reset between addListener and registration must still invalidate that listener.
-    private(set) var actionListenerGeneration: UInt64 = 0
+    private var actionListenerGeneration: UInt64 = 0
 
     override public func addListener(_ call: CAPPluginCall) {
-        if call.getString("eventName") == "actionHandler" {
-            actionListenerGeneration = snapshotRemoteCommandGeneration()
-        }
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
         super.addListener(call)
+        if call.getString("eventName") == "actionHandler" {
+            actionListenerGeneration = remoteCommandConfigurationGeneration
+        }
     }
 
     override public func removeAllListeners(_ call: CAPPluginCall) {
-        if Thread.isMainThread {
-            let generation = bumpRemoteCommandConfigurationGeneration()
-            tearDownAllRemoteCommandTargets()
-            clearActionListeners(call, generation: generation)
-            return
-        }
-        resetListenersFromBridge(call)
+        resetListeners(call, onMain: Thread.isMainThread)
     }
 
-    func resetListenersFromBridge(_ call: CAPPluginCall) {
-        // Publish the new generation and queue its reset before another registration can snapshot it.
+    func resetListeners(_ call: CAPPluginCall, onMain: Bool) {
         remoteCommandGenerationLock.lock()
+        let removed = hasListeners("actionHandler")
+        super.removeAllListeners(call)
         remoteCommandConfigurationGeneration &+= 1
         let generation = remoteCommandConfigurationGeneration
-        DispatchQueue.main.async {
-            self.tearDownAllRemoteCommandTargets()
+        // Queue teardown before a new registration can observe this generation.
+        if !onMain {
+            DispatchQueue.main.async { self.tearDownAllRemoteCommandTargets() }
         }
         remoteCommandGenerationLock.unlock()
-        // Clear listeners on the serial bridge queue before the next addListener can run.
-        clearActionListeners(call, generation: generation)
-    }
-
-    private func clearActionListeners(_ call: CAPPluginCall, generation: UInt64) {
-        // Capacitor drops plugin callbacks before forwarding removeAllListeners.
-        if hasListeners("actionHandler") {
+        if onMain { tearDownAllRemoteCommandTargets() }
+        if removed {
             bridge?.triggerWindowJSEvent(
                 eventName: "capgoMediaSessionListenersRemoved",
                 data: #"{"generation":\#(generation)}"#
             )
         }
-        super.removeAllListeners(call)
     }
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).

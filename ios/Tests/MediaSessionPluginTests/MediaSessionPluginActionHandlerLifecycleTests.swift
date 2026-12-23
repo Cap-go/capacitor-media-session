@@ -14,7 +14,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.removedTargets.count, 1)
         XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
-        plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
+        _ = plugin.actionTargetTokens["play"]?.handler(nil)
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
@@ -26,7 +26,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
 
         plugin.testingTearDownAllRemoteCommandTargets()
         let afterTeardown = receivedActions.count
-        plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
+        _ = plugin.actionTargetTokens["play"]?.handler(nil)
         XCTAssertEqual(receivedActions.count, afterTeardown)
         XCTAssertEqual(fakePlayCommand.liveHandlerCount, 0)
     }
@@ -159,13 +159,13 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
             error: { _ in XCTFail("removeAllListeners failed") }
         )
 
-        plugin.testingSimulateBridgeResetRemoveAllListeners(call)
+        plugin.removeAllListeners(call)
 
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("pause"))
         XCTAssertFalse(fakePauseCommand.isEnabled)
         XCTAssertEqual(fakePauseCommand.liveHandlerCount, 0)
         XCTAssertEqual(fakePauseCommand.removedTokens.count, 1)
-        plugin.testingInvokeRemoteCommand("pause")
+        _ = plugin.actionTargetTokens["pause"]?.handler(nil)
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
@@ -178,7 +178,7 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
             error: { _ in XCTFail("removeAllListeners failed") }
         )
         // Run the bridge path in one main turn so queued teardown cannot overtake addListener.
-        plugin.resetListenersFromBridge(reset)
+        plugin.resetListeners(reset, onMain: false)
         addActionHandlerListener()
         registerActionHandler(action: "play")
         fakePlayCommand.invokeRegisteredHandlers()
@@ -280,5 +280,72 @@ final class MediaSessionActionHandlerLifecycleTests: MediaSessionPluginActionHan
         playCommand.isEnabled = true
         removeActionHandler(action: "play")
         XCTAssertFalse(playCommand.isEnabled)
+    }
+}
+
+@MainActor
+final class MediaSessionNavigationTests: MediaSessionPluginActionHandlerTestCase {
+    func testListenerInstalledDuringNavigationResetSurvivesOrReportsStale() throws {
+        let bridge = RecordingBridge()
+        plugin.bridge = bridge
+        let listener = makeActionHandlerListener()
+        bridge.onSignal = { [plugin] in
+            DispatchQueue.global().sync { plugin.addListener(listener) }
+        }
+        plugin.perform(NSSelectorFromString("removeAllListeners:"), with: nil)
+        var installed: UInt64?
+        plugin.setActionHandler(makePluginCall(
+            callbackId: "new-view", methodName: "setActionHandler", options: ["action": "play"],
+            success: { result, _ in
+                let payload = result?.data as? [String: Any]
+                installed = payload?["generation"] as? UInt64
+                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, 1)
+            },
+            error: { _ in XCTFail("Registration failed") }
+        ))
+        drainMainQueue()
+        XCTAssertEqual(bridge.signals.count, 1)
+        if try XCTUnwrap(installed) == 1 {
+            XCTAssertTrue(plugin.hasListeners("actionHandler"))
+            fakePlayCommand.invokeRegisteredHandlers()
+            XCTAssertEqual(receivedActions.count, 1)
+        } else {
+            XCTAssertEqual(installed, 0)
+            XCTAssertFalse(plugin.hasListeners("actionHandler"))
+        }
+    }
+
+    func testQueuedBeforeNavigationCannotInstallPause() {
+        var responses = 0
+        let pending = makePluginCall(
+            callbackId: "old-view", methodName: "setActionHandler",
+            options: ["action": "pause", "expectedGeneration": 0],
+            success: { result, _ in
+                responses += 1
+                let payload = result?.data as? [String: Any]
+                XCTAssertEqual(payload?["generation"] as? UInt64, 0)
+                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, 1)
+            },
+            error: { _ in XCTFail("Expected stale generation response") }
+        )
+        plugin.perform(NSSelectorFromString("removeAllListeners:"), with: nil)
+        plugin.setActionHandler(pending)
+        drainMainQueue()
+        XCTAssertTrue(fakePauseCommand.addedTokens.isEmpty)
+        addActionHandlerListener()
+        plugin.setActionHandler(pending)
+        drainMainQueue()
+        XCTAssertTrue(fakePauseCommand.addedTokens.isEmpty)
+        XCTAssertEqual(responses, 2)
+    }
+
+    func testRetiredPlayClosureCannotDeliverAfterReEnable() throws {
+        registerActionHandler(action: "play")
+        let retired = try XCTUnwrap(plugin.actionTargetTokens["play"]?.handler)
+        removeActionHandler(action: "play")
+        registerActionHandler(action: "play")
+        XCTAssertEqual(retired(nil), .commandFailed)
+        fakePlayCommand.invokeRegisteredHandlers()
+        XCTAssertEqual(receivedActions.count, 1)
     }
 }

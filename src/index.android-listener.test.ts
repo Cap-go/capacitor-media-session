@@ -96,7 +96,9 @@ for (const mode of ['listener', 'legacy code', 'legacy message']) {
       expect(first).toHaveBeenCalledTimes(1);
       expect(second).toHaveBeenCalledTimes(1);
       const calls = [first, second, null].map((handler) => [{ action: 'play', enabled: !!handler }, handler]);
-      expect(native.setActionHandlerListener.mock.calls).toEqual(calls.map(([options]) => [options]));
+      expect(native.setActionHandlerListener.mock.calls).toEqual(
+        calls.map(([options]) => [{ ...options, expectedGeneration: 0 }]),
+      );
       // The exact app handlers are committed above. The native callbacks must now be distinct gates.
       const directCalls = calls.map(([options], i) => [options, [firstCallback, secondCallback, null][i]]);
       expect(native.setActionHandler.mock.calls).toEqual(mode === 'listener' ? [] : directCalls);

@@ -11,19 +11,19 @@ extension MediaSessionPlugin {
         }
 
         let enabled = call.getBool("enabled") ?? true
-        let listenerGeneration = actionListenerGeneration
-        let generationAtEnqueue = snapshotRemoteCommandGeneration()
+        let (installed, generationAtEnqueue) = listenerSnapshot()
+        let expected = call.getInt("expectedGeneration").flatMap(UInt64.init(exactly:)) ?? installed
         DispatchQueue.main.async {
             #if DEBUG
             self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)
             #endif
-            let generation = self.snapshotRemoteCommandGeneration()
-            if generationAtEnqueue == generation {
+            let generation = self.listenerSnapshot().reset
+            if expected == generation, installed == generation, generationAtEnqueue == generation {
                 guard self.applySetActionHandler(call: call, action: action, enabled: enabled) else {
                     return
                 }
             }
-            call.resolve(["generation": listenerGeneration, "resetGeneration": generation])
+            call.resolve(["generation": min(expected, installed), "resetGeneration": generation])
         }
         #if DEBUG
         testingSetActionHandlerDidEnqueueHandler?()
@@ -49,8 +49,9 @@ extension MediaSessionPlugin {
         }
         guard actionTargetTokens[action] == nil else { return }
         RemoteCommandOwnership.acquire(command)
+        let registration = UUID()
         let handler: (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus = { [weak self] event in
-            guard self?.actionTargetTokens[action] != nil else { return .commandFailed }
+            guard self?.actionTargetTokens[action]?.registration == registration else { return .commandFailed }
             var data: [String: Any] = ["action": action]
             if action == "seekto" {
                 guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
@@ -61,7 +62,7 @@ extension MediaSessionPlugin {
             self?.notifyListeners("actionHandler", data: data)
             return .success
         }
-        let target = RemoteCommandTarget(command: command, handler: handler)
+        let target = RemoteCommandTarget(command: command, registration: registration, handler: handler)
         actionTargetTokens[action] = target
         #if DEBUG
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: target.token)

@@ -331,7 +331,7 @@ public class MediaSessionPlugin extends Plugin {
 
     @Override
     @PluginMethod(returnType = PluginMethod.RETURN_NONE)
-    public void addListener(PluginCall call) {
+    public synchronized void addListener(PluginCall call) {
         if ("actionHandler".equals(call.getString("eventName"))) {
             actionListenerGeneration = listenerGeneration;
         }
@@ -339,23 +339,27 @@ public class MediaSessionPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void setActionHandlerListener(PluginCall call) {
+    public synchronized void setActionHandlerListener(PluginCall call) {
         String action = call.getString("action");
         if (action == null) {
             call.reject("action is required");
             return;
         }
 
-        boolean enabled = call.getBoolean("enabled", true);
-        if (enabled) {
+        long expected = call.getData().optLong("expectedGeneration", actionListenerGeneration);
+        JSObject result = new JSObject();
+        result.put("generation", Math.min(expected, actionListenerGeneration));
+        result.put("resetGeneration", listenerGeneration);
+        if (expected != listenerGeneration || actionListenerGeneration != listenerGeneration) {
+            call.resolve(result);
+            return;
+        }
+        if (call.getBoolean("enabled", true)) {
             actionHandlers.put(action, Boolean.TRUE);
             releaseActionCallback(action);
         } else {
             clearActionHandler(action);
         }
-        JSObject result = new JSObject();
-        result.put("generation", actionListenerGeneration);
-        result.put("resetGeneration", listenerGeneration);
         call.resolve(result);
         updateServiceActionsIfNeeded();
     }
@@ -384,32 +388,28 @@ public class MediaSessionPlugin extends Plugin {
         }
     }
 
-    private void clearAllActionHandlerState() {
-        // A window event survives removal of the plugin's own callbacks.
-        if (hasListeners("actionHandler") && getBridge() != null) {
-            JSObject data = new JSObject();
-            data.put("generation", ++listenerGeneration);
-            getBridge().triggerWindowJSEvent("capgoMediaSessionListenersRemoved", data.toString());
-        }
+    @Override
+    @PluginMethod
+    public void removeAllListeners(PluginCall call) {
+        removeAllListeners();
+        call.resolve();
+    }
+
+    @Override
+    public synchronized void removeAllListeners() {
+        boolean removed = hasListeners("actionHandler");
+        super.removeAllListeners();
+        listenerGeneration++;
         actionHandlers.clear();
         for (PluginCall callback : callbackActionHandlers.values()) {
             callback.release(getBridge());
         }
         callbackActionHandlers.clear();
-    }
-
-    @Override
-    @PluginMethod
-    public void removeAllListeners(PluginCall call) {
-        clearAllActionHandlerState();
-        super.removeAllListeners(call);
-        updateServiceActionsIfNeeded();
-    }
-
-    @Override
-    public void removeAllListeners() {
-        clearAllActionHandlerState();
-        super.removeAllListeners();
+        if (removed && getBridge() != null) {
+            JSObject data = new JSObject();
+            data.put("generation", listenerGeneration);
+            getBridge().triggerWindowJSEvent("capgoMediaSessionListenersRemoved", data.toString());
+        }
         updateServiceActionsIfNeeded();
     }
 

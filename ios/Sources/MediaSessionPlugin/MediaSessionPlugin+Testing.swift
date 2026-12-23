@@ -16,25 +16,8 @@ extension MediaSessionPlugin {
         }
     }
 
-    func testingTearDownAllRemoteCommandTargets() {
-        bumpRemoteCommandConfigurationGeneration()
-        tearDownAllRemoteCommandTargets()
-    }
-
-    func testingSimulateBridgeResetRemoveAllListeners(_ call: CAPPluginCall) {
-        removeAllListeners(call)
-    }
-
     func testingHasRegisteredRemoteTarget(_ action: String) -> Bool {
         return actionTargetTokens[action] != nil
-    }
-
-    func testingInvokeRemoteCommand(_ action: String) {
-        _ = actionTargetTokens[action]?.handler(nil)
-    }
-
-    func testingInvokePlayRemoteCommandViaProductionEmitters() {
-        testingInvokeRemoteCommand("play")
     }
 
     func testingNetAddedPlayRemoteTargets(spy: TestingRemoteCommandTargetSpy) -> Int {

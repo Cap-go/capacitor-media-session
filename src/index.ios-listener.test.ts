@@ -17,7 +17,7 @@ test('replace then disable then re-enable uses production index routing', async 
     }),
     async setActionHandler(options: object) {
       nativeCalls.push(options);
-      return { generation: 0 };
+      return { generation: 7 };
     },
   };
   try {
@@ -40,7 +40,10 @@ test('replace then disable then re-enable uses production index routing', async 
     expect(handlerB).toHaveBeenCalledTimes(2);
     expect(handlerA).not.toHaveBeenCalled();
     expect(native.addListener).toHaveBeenCalledTimes(1);
-    expect(nativeCalls).toEqual([true, true, false, true].map((enabled) => ({ action: 'play', enabled })));
+    expect(nativeCalls).toEqual([
+      { action: 'play', enabled: true, expectedGeneration: 0 },
+      ...[true, false, true].map((enabled) => ({ action: 'play', enabled, expectedGeneration: 7 })),
+    ]);
   } finally {
     Capacitor.getPlatform = getPlatform;
     resetSharedMediaSessionModuleState();
