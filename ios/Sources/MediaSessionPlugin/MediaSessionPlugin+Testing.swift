@@ -19,10 +19,6 @@ extension MediaSessionPlugin {
         tearDownAllRemoteCommandTargets()
     }
 
-    func testingResetProductionRemoveTargetCount() {
-        testingRecordedProductionRemoveTargetCount = 0
-    }
-
     func testingSimulateBridgeResetRemoveAllListeners(_ call: CAPPluginCall) {
         removeAllListeners(call)
     }

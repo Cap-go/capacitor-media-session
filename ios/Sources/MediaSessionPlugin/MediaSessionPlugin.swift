@@ -29,6 +29,10 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
 
+    func testingResetProductionRemoveTargetCount() {
+        testingRecordedProductionRemoveTargetCount = 0
+    }
+
     deinit {
         if Thread.isMainThread {
             tearDownAllRemoteCommandTargets()
