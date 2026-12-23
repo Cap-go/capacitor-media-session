@@ -2,14 +2,74 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   androidLegacyCallbackCountForTesting,
-  peekAndroidLegacyReleaseForTesting,
+  androidLegacyCallbackIdReleaseUsesCapacitorRemoveListenerForTesting,
   releaseAndroidLegacyActionCallback,
   resetAndroidLegacyRegistrationTurnForTesting,
   runAndroidLegacyActionTurn,
+  trackAndroidLegacyActionCallback,
   trackAndroidLegacyActionCallbackFromRegistration,
 } from './android-legacy-action-callbacks';
 
 describe('android-legacy-action-callbacks', () => {
+  test('tracks and releases callback ids without fromNative', () => {
+    resetAndroidLegacyRegistrationTurnForTesting();
+    let fromNativeCalls = 0;
+    let removeListenerCalls = 0;
+    const scope = globalThis as unknown as {
+      Capacitor?: {
+        fromNative?: () => void;
+        removeListener?: (plugin: string, id: string, event: string, cb: () => void) => void;
+      };
+    };
+    const previous = scope.Capacitor;
+    scope.Capacitor = {
+      fromNative: () => {
+        fromNativeCalls += 1;
+      },
+      removeListener: (_plugin, callbackId) => {
+        removeListenerCalls += 1;
+        expect(callbackId).toBe('callback-7');
+      },
+    };
+
+    trackAndroidLegacyActionCallback('play', 'callback-7');
+    expect(androidLegacyCallbackCountForTesting()).toBe(1);
+
+    releaseAndroidLegacyActionCallback('play');
+    expect(androidLegacyCallbackCountForTesting()).toBe(0);
+    expect(fromNativeCalls).toBe(0);
+    expect(removeListenerCalls).toBe(1);
+
+    scope.Capacitor = previous;
+  });
+
+  test('resolves Promise registration to callback id (Capacitor 9)', async () => {
+    resetAndroidLegacyRegistrationTurnForTesting();
+    let removeListenerCalls = 0;
+    const scope = globalThis as unknown as {
+      Capacitor?: {
+        removeListener?: (plugin: string, id: string, event: string, cb: () => void) => void;
+      };
+    };
+    const previous = scope.Capacitor;
+    scope.Capacitor = {
+      removeListener: (_plugin, callbackId) => {
+        removeListenerCalls += 1;
+        expect(callbackId).toBe('callback-cap-9');
+      },
+    };
+
+    await releaseAndroidLegacyActionCallback('pause');
+    await trackAndroidLegacyActionCallbackFromRegistration('pause', Promise.resolve('callback-cap-9'));
+
+    expect(androidLegacyCallbackCountForTesting()).toBe(1);
+    await releaseAndroidLegacyActionCallback('pause');
+    expect(androidLegacyCallbackCountForTesting()).toBe(0);
+    expect(removeListenerCalls).toBe(1);
+
+    scope.Capacitor = previous;
+  });
+
   test('release invokes Capacitor handle.remove', async () => {
     resetAndroidLegacyRegistrationTurnForTesting();
     let removeCalls = 0;
@@ -25,15 +85,6 @@ describe('android-legacy-action-callbacks', () => {
     await releaseAndroidLegacyActionCallback('play');
     expect(androidLegacyCallbackCountForTesting()).toBe(0);
     expect(removeCalls).toBe(1);
-  });
-
-  test('does not track string callback ids without a remove handle', async () => {
-    resetAndroidLegacyRegistrationTurnForTesting();
-
-    await trackAndroidLegacyActionCallbackFromRegistration('pause', Promise.resolve('callback-cap-9'));
-
-    expect(androidLegacyCallbackCountForTesting()).toBe(0);
-    expect(peekAndroidLegacyReleaseForTesting('pause')).toBeUndefined();
   });
 
   test('serializes concurrent legacy turns per action', async () => {
@@ -58,5 +109,28 @@ describe('android-legacy-action-callbacks', () => {
     releaseFirst();
     await Promise.all([first, second]);
     expect(order).toEqual([1, 2]);
+  });
+
+  test('capacitor callback id release uses removeListener bridge API', () => {
+    let nativeCallbackCalls = 0;
+    const scope = globalThis as unknown as {
+      Capacitor?: {
+        nativeCallback: (plugin: string, method: string, options?: object) => string;
+      };
+    };
+    const previous = scope.Capacitor;
+    scope.Capacitor = {
+      nativeCallback: (plugin, method, options) => {
+        nativeCallbackCalls += 1;
+        expect(plugin).toBe('MediaSession');
+        expect(method).toBe('removeListener');
+        expect(options).toEqual({ callbackId: 'callback-native', eventName: 'setActionHandler' });
+        return '-1';
+      },
+    };
+
+    androidLegacyCallbackIdReleaseUsesCapacitorRemoveListenerForTesting('callback-native');
+    expect(nativeCallbackCalls).toBe(1);
+    scope.Capacitor = previous;
   });
 });

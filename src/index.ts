@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import { dispatchBridgeActionHandler, setBridgeActionHandler } from './action-handler-bridge';
+import { commitBridgeActionHandlerAfterNative } from './set-action-handler-commit';
 import { androidUsesActionHandlerCallback, androidUsesActionHandlerListener } from './android-action-handler-mode';
 import {
   releaseAndroidLegacyActionCallback,
@@ -8,7 +9,11 @@ import {
   trackAndroidLegacyActionCallbackFromRegistration,
 } from './android-legacy-action-callbacks';
 import type { ActionDetails, ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
-import { markLegacyIosNativeTargetRegistered, shouldAttemptLegacyIosNativeTarget } from './ios-legacy-action-handler';
+import {
+  clearLegacyIosNativeTargetRegistered,
+  markLegacyIosNativeTargetRegistered,
+  shouldAttemptLegacyIosNativeTarget,
+} from './ios-legacy-action-handler';
 import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
 import {
   nativeMediaSessionPluginIsLinked,
@@ -55,6 +60,12 @@ async function readDiagnosticState() {
   return MediaSessionNative.getDiagnosticState?.() ?? { orphanMediaButtonGuardCount: 0 };
 }
 
+async function nativeSetActionHandlerPromise(
+  ...args: Parameters<NativeMediaSessionPlugin['setActionHandler']>
+): Promise<void> {
+  await Promise.resolve(MediaSessionNative.setActionHandler(...args));
+}
+
 const MediaSession: MediaSessionPlugin = {
   setMetadata: (options) => MediaSessionNative.setMetadata(options),
   setPlaybackState: (options) => MediaSessionNative.setPlaybackState(options),
@@ -68,18 +79,27 @@ const MediaSession: MediaSessionPlugin = {
     if (platform === 'ios') {
       return runIosSetActionHandlerTurn(async () => {
         if (!nativeMediaSessionPluginIsLinked()) {
-          await MediaSessionNative.setActionHandler(options, handler);
+          await commitBridgeActionHandlerAfterNative(options.action, handler, () =>
+            nativeSetActionHandlerPromise(options, handler),
+          );
           return;
         }
         await ensureNativeActionListener();
-        setBridgeActionHandler(options.action, handler);
+        if (!enabled) {
+          clearLegacyIosNativeTargetRegistered(options.action);
+        }
         if (await nativeMediaSessionSupportsActionHandlerEnabled(readDiagnosticState)) {
-          await MediaSessionNative.setActionHandler({ ...options, enabled });
+          await commitBridgeActionHandlerAfterNative(options.action, handler, () =>
+            nativeSetActionHandlerPromise({ ...options, enabled }),
+          );
           return;
         }
         if (shouldAttemptLegacyIosNativeTarget(options.action, enabled)) {
-          await MediaSessionNative.setActionHandler({ action: options.action });
+          await nativeSetActionHandlerPromise({ action: options.action });
           markLegacyIosNativeTargetRegistered(options.action);
+          setBridgeActionHandler(options.action, handler);
+        } else if (!enabled) {
+          setBridgeActionHandler(options.action, handler);
         }
       });
     }
@@ -87,8 +107,9 @@ const MediaSession: MediaSessionPlugin = {
     if (platform === 'android') {
       if (androidUsesActionHandlerListener() && MediaSessionNative.setActionHandlerListener) {
         await ensureNativeActionListener();
-        setBridgeActionHandler(options.action, handler);
-        await MediaSessionNative.setActionHandlerListener({ ...options, enabled });
+        await commitBridgeActionHandlerAfterNative(options.action, handler, () =>
+          MediaSessionNative.setActionHandlerListener!({ ...options, enabled }),
+        );
         return;
       }
       if (androidUsesActionHandlerCallback()) {
@@ -99,19 +120,24 @@ const MediaSession: MediaSessionPlugin = {
               options.action,
               MediaSessionNative.setActionHandler(options, handler),
             );
+            setBridgeActionHandler(options.action, handler);
           } else {
             await MediaSessionNative.setActionHandler({ ...options, enabled: false });
+            setBridgeActionHandler(options.action, handler);
           }
         });
         return;
       }
       await ensureNativeActionListener();
-      setBridgeActionHandler(options.action, handler);
-      await MediaSessionNative.setActionHandler({ ...options, enabled });
+      await commitBridgeActionHandlerAfterNative(options.action, handler, () =>
+        nativeSetActionHandlerPromise({ ...options, enabled }),
+      );
       return;
     }
 
-    await MediaSessionNative.setActionHandler(options, handler);
+    await commitBridgeActionHandlerAfterNative(options.action, handler, () =>
+      nativeSetActionHandlerPromise(options, handler),
+    );
   },
 };
 

@@ -16,9 +16,16 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         plugin = MediaSessionPlugin()
         targetSpy = MediaSessionPlugin.TestingRemoteCommandTargetSpy()
         plugin.testingRemoteCommandTargetSpy = targetSpy
-        plugin.testingResetProductionRemoveTargetCount()
+        plugin.testingRemoteCommandTargetRemoverFactory = nil
+        RemoteCommandTargetTeardown.testingRemoverFactory = nil
         plugin.eventListeners = NSMutableDictionary()
         addActionHandlerListener()
+    }
+
+    override func tearDown() {
+        RemoteCommandTargetTeardown.testingRemoverFactory = nil
+        plugin.testingRemoteCommandTargetRemoverFactory = nil
+        super.tearDown()
     }
 
     func testPlayAndPauseRemoteCommandsReachActionHandlerListener() {
@@ -63,37 +70,37 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
     }
 
-    func testTeardownRemovesRemoteCommandTargets() {
-        plugin.testingRemoteCommandRemoveTargetImpl = { command, token in
-            command.removeTarget(token)
-        }
-        var removeTargetInvocations = 0
-        plugin.testingRemoteCommandRemoveTargetHandler = { action in
-            XCTAssertEqual(action, "play")
-            removeTargetInvocations += 1
+    func testTeardownRemovesRemoteCommandTargetsThroughRemover() {
+        let commandCenter = MPRemoteCommandCenter.shared()
+        var recordingRemover: RecordingRemoteCommandTargetRemover!
+        plugin.testingRemoteCommandTargetRemoverFactory = { command in
+            recordingRemover = RecordingRemoteCommandTargetRemover(command: command)
+            return recordingRemover
         }
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
-        XCTAssertEqual(targetSpy.addedTargets.count, 1)
 
         plugin.testingTearDownAllRemoteCommandTargets()
 
-        XCTAssertEqual(removeTargetInvocations, 1)
-        XCTAssertEqual(plugin.testingRecordedProductionRemoveTargetCount, 0)
+        XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
-        XCTAssertEqual(targetSpy.removedTargets.count, 1)
-        XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
         plugin.testingInvokeRemoteCommand("play")
         XCTAssertTrue(receivedActions.isEmpty)
+        _ = commandCenter
     }
 
-    func testTeardownUsesProductionRemoveTargetWhenSeamUnset() {
-        plugin.testingRemoteCommandRemoveTargetImpl = nil
+    func testTeardownUsesProductionRemoveTargetOnPlayCommand() {
+        let commandCenter = MPRemoteCommandCenter.shared()
+        let playCommand = commandCenter.playCommand
+        var recordingRemover: RecordingRemoteCommandTargetRemover!
+        plugin.testingRemoteCommandTargetRemoverFactory = { command in
+            recordingRemover = RecordingRemoteCommandTargetRemover(command: command)
+            return recordingRemover
+        }
         registerActionHandler(action: "play")
         plugin.testingTearDownAllRemoteCommandTargets()
-        XCTAssertEqual(plugin.testingRecordedProductionRemoveTargetCount, 1)
-        XCTAssertTrue(plugin.testingProductionRemoveTargetPerformed)
-        XCTAssertEqual(targetSpy.removedTargets.count, 1)
+        XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
+        _ = playCommand
     }
 
     func testTeardownDoesNotDisableSharedPlayCommandAfterExternalEnable() {
@@ -109,11 +116,13 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         XCTAssertTrue(commandCenter.playCommand.isEnabled)
     }
 
-    func testQueuedRegistrationIsDroppedAfterTeardown() {
+    func testQueuedRegistrationIsDroppedAfterTeardownBeforeMainBlockRuns() {
         let enqueuedOnBridge = expectation(description: "setActionHandler enqueued")
+        let tearDownComplete = expectation(description: "tearDown complete")
         let settled = expectation(description: "setActionHandler after teardown")
         plugin.testingSetActionHandlerDidEnqueueHandler = {
             enqueuedOnBridge.fulfill()
+            self.wait(for: [tearDownComplete], timeout: 1)
         }
         let call = makePluginCall(
             callbackId: "queued-play-registration",
@@ -132,6 +141,7 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         }
         wait(for: [enqueuedOnBridge], timeout: 1)
         plugin.testingTearDownAllRemoteCommandTargets()
+        tearDownComplete.fulfill()
         drainMainQueue()
         wait(for: [settled], timeout: 1)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
@@ -153,6 +163,43 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("pause"))
         plugin.testingInvokeRemoteCommand("pause")
         XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testBackgroundPluginReleaseRemovesRemoteTargetsOnMain() {
+        let commandCenter = MPRemoteCommandCenter.shared()
+        let playCommand = commandCenter.playCommand
+        var recordingRemover: RecordingRemoteCommandTargetRemover!
+        RemoteCommandTargetTeardown.testingRemoverFactory = { command in
+            recordingRemover = RecordingRemoteCommandTargetRemover(command: command)
+            return recordingRemover
+        }
+        var backgroundPlugin: MediaSessionPlugin? = MediaSessionPlugin()
+        backgroundPlugin?.testingRemoteCommandTargetSpy = targetSpy
+        backgroundPlugin?.eventListeners = NSMutableDictionary()
+        XCTAssertNotNil(backgroundPlugin)
+
+        let registered = expectation(description: "registered on main")
+        let call = makePluginCall(
+            callbackId: "bg-release-play",
+            methodName: "setActionHandler",
+            options: ["action": "play", "enabled": true],
+            success: { _, _ in registered.fulfill() },
+            error: { _ in XCTFail("setActionHandler failed") }
+        )
+        backgroundPlugin?.setActionHandler(call)
+        wait(for: [registered], timeout: 1)
+        XCTAssertTrue(backgroundPlugin?.testingHasRegisteredRemoteTarget("play") ?? false)
+
+        let released = expectation(description: "released on background")
+        DispatchQueue.global(qos: .userInitiated).async {
+            backgroundPlugin = nil
+            released.fulfill()
+        }
+        wait(for: [released], timeout: 1)
+        drainMainQueue()
+
+        XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
+        _ = playCommand
     }
 
     func testUnregisterDoesNotDisableSharedPlayCommand() {

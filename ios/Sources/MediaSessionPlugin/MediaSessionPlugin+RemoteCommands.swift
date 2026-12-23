@@ -11,7 +11,7 @@ extension MediaSessionPlugin {
         }
 
         let enabled = call.getBool("enabled", true)
-        let generationAtEnqueue = remoteCommandGenerationAtEnqueue()
+        let generationAtEnqueue = snapshotRemoteCommandGeneration()
         DispatchQueue.main.async {
             guard generationAtEnqueue == self.remoteCommandConfigurationGeneration else {
                 call.resolve()
@@ -163,14 +163,8 @@ extension MediaSessionPlugin {
     }
 
     func detachRemoteCommandTarget(from command: MPRemoteCommand, token: Any, action: String) {
-        if let removeImpl = testingRemoteCommandRemoveTargetImpl {
-            removeImpl(command, token)
-            testingRemoteCommandRemoveTargetHandler?(action)
-            return
-        }
-        command.removeTarget(token)
-        testingRecordedProductionRemoveTargetCount += 1
-        testingProductionRemoveTargetPerformed = true
+        let remover = remoteCommandTargetRemover(for: command)
+        remover.removeTarget(token)
         testingRemoteCommandRemoveTargetHandler?(action)
     }
 
@@ -208,7 +202,7 @@ extension MediaSessionPlugin {
     }
 
     func tearDownAllRemoteCommandTargets() {
-        remoteCommandConfigurationGeneration &+= 1
+        bumpRemoteCommandConfigurationGeneration()
         let commandCenter = MPRemoteCommandCenter.shared()
         let registeredActions = Array(actionTargetTokens.keys)
         for action in registeredActions {

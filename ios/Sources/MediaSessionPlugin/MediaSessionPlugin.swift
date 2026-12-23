@@ -22,26 +22,30 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     var registeredActionEmitters: [String: () -> Void] = [:]
     var metadataRequestGeneration: UInt64 = 0
     var remoteCommandConfigurationGeneration: UInt64 = 0
+    private let remoteCommandGenerationLock = NSLock()
 
     internal var testingRemoteCommandRemoveTargetHandler: ((String) -> Void)?
-    internal var testingRemoteCommandRemoveTargetImpl: ((MPRemoteCommand, Any) -> Void)?
-    internal var testingRecordedProductionRemoveTargetCount: Int = 0
-    internal var testingProductionRemoveTargetPerformed: Bool = false
+    internal var testingRemoteCommandTargetRemoverFactory: ((MPRemoteCommand) -> RemoteCommandTargetRemoving)?
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
 
-    func testingResetProductionRemoveTargetCount() {
-        testingRecordedProductionRemoveTargetCount = 0
-        testingProductionRemoveTargetPerformed = false
+    func snapshotRemoteCommandGeneration() -> UInt64 {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        return remoteCommandConfigurationGeneration
     }
 
-    func remoteCommandGenerationAtEnqueue() -> UInt64 {
-        if Thread.isMainThread {
-            return remoteCommandConfigurationGeneration
+    func bumpRemoteCommandConfigurationGeneration() {
+        remoteCommandGenerationLock.lock()
+        remoteCommandConfigurationGeneration &+= 1
+        remoteCommandGenerationLock.unlock()
+    }
+
+    func remoteCommandTargetRemover(for command: MPRemoteCommand) -> RemoteCommandTargetRemoving {
+        if let factory = testingRemoteCommandTargetRemoverFactory {
+            return factory(command)
         }
-        return DispatchQueue.main.sync {
-            remoteCommandConfigurationGeneration
-        }
+        return MPRemoteCommandTargetRemover(command: command)
     }
 
     deinit {
@@ -52,7 +56,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         if Thread.isMainThread {
             RemoteCommandTargetTeardown.removeTokens(tokensByAction)
         } else {
-            DispatchQueue.main.sync {
+            DispatchQueue.main.async {
                 RemoteCommandTargetTeardown.removeTokens(tokensByAction)
             }
         }

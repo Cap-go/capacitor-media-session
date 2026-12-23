@@ -21,3 +21,7 @@ export function clearBridgeActionHandlers(): void {
 export function bridgeActionHandlerCount(): number {
   return actionHandlers.size;
 }
+
+export function peekBridgeActionHandler(action: MediaSessionAction): ActionHandler | undefined {
+  return actionHandlers.get(action);
+}
