@@ -17,6 +17,7 @@ test('replace then disable then re-enable uses production index routing', async 
     }),
     async setActionHandler(options: object) {
       nativeCalls.push(options);
+      return { generation: 0 };
     },
   };
   try {
@@ -60,7 +61,7 @@ test('removeAllListeners then setActionHandler delivers once on the same iOS bri
     removeAllListeners: mock(async () => {
       listeners.length = 0;
     }),
-    setActionHandler: mock(async () => undefined),
+    setActionHandler: mock(async () => ({ generation: 0 })),
   };
   try {
     Capacitor.getPlatform = () => 'ios';

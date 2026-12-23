@@ -1,0 +1,73 @@
+import { Capacitor } from '@capacitor/core';
+import { expect, mock, test } from 'bun:test';
+
+import type { ActionHandler, ActionHandlerOptions } from './definitions';
+import { peekBridgeActionHandler } from './test-support/bridge';
+import { resetSharedMediaSessionModuleState } from './test-support/resets';
+
+test('linked legacy iOS keeps one target through replace, disable, resume and listener reset', async () => {
+  resetSharedMediaSessionModuleState();
+  const { getPlatform } = Capacitor;
+  const listeners = new Set<ActionHandler>();
+  const targets: (() => void)[] = [];
+  const tap = () => targets.forEach((fire) => fire());
+  const nativeCalls: ActionHandlerOptions[] = [];
+  const native = {
+    async addListener(_name: string, handler: ActionHandler) {
+      listeners.add(handler);
+      return {
+        async remove() {
+          listeners.delete(handler);
+        },
+      };
+    },
+    async removeAllListeners() {
+      listeners.clear();
+    },
+    // origin/main reads only action, adds a target every time and resolves with no payload.
+    async setActionHandler({ action }: ActionHandlerOptions) {
+      nativeCalls.push({ action });
+      targets.push(() => listeners.forEach((listener) => listener({ action })));
+    },
+  };
+  try {
+    Capacitor.getPlatform = () => 'ios';
+    mock.module('@capacitor/core', () => ({ Capacitor, registerPlugin: () => native }));
+    const { MediaSession } = await import(`./index?linked-${crypto.randomUUID()}`);
+    const play = { action: 'play' } as const;
+    const first = mock(() => undefined);
+    const second = mock(() => undefined);
+    await MediaSession.setActionHandler(play, null);
+    expect(targets).toHaveLength(0);
+    await MediaSession.setActionHandler(play, first);
+    await MediaSession.setActionHandler(play, second);
+    expect(nativeCalls).toEqual([{ action: 'play' }]);
+    expect(peekBridgeActionHandler('play')).toBe(second);
+    tap();
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+    await MediaSession.setActionHandler(play, null);
+    expect(peekBridgeActionHandler('play')).toBeUndefined();
+    tap();
+    expect(second).toHaveBeenCalledTimes(1);
+    await MediaSession.setActionHandler(play, second);
+    expect(nativeCalls).toEqual([{ action: 'play' }]);
+    expect(peekBridgeActionHandler('play')).toBe(second);
+    tap();
+    expect(second).toHaveBeenCalledTimes(2);
+    await MediaSession.setActionHandler(play, null);
+    await MediaSession.removeAllListeners();
+    tap();
+    expect(second).toHaveBeenCalledTimes(2);
+    await MediaSession.setActionHandler(play, first);
+    tap();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(listeners.size).toBe(1);
+    expect(targets).toHaveLength(1);
+  } finally {
+    Capacitor.getPlatform = getPlatform;
+    resetSharedMediaSessionModuleState();
+    mock.restore();
+  }
+});

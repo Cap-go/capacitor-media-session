@@ -9,7 +9,8 @@ import type {
   PositionStateOptions,
 } from './definitions';
 
-export class MediaSessionWeb extends WebPlugin implements MediaSessionPlugin {
+export class MediaSessionWeb extends WebPlugin implements Omit<MediaSessionPlugin, 'setActionHandler'> {
+  private generation = 0;
   private readonly actions = new Set<ActionHandlerOptions['action']>();
 
   async setMetadata(options: MetadataOptions): Promise<void> {
@@ -34,7 +35,10 @@ export class MediaSessionWeb extends WebPlugin implements MediaSessionPlugin {
     mediaSession.playbackState = options.playbackState;
   }
 
-  async setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void> {
+  async setActionHandler(
+    options: ActionHandlerOptions,
+    handler: ActionHandler | null,
+  ): Promise<{ generation: number }> {
     const mediaSession = (navigator as any).mediaSession;
     if (!mediaSession) {
       throw this.unavailable('Media Session API not available in this browser.');
@@ -42,6 +46,7 @@ export class MediaSessionWeb extends WebPlugin implements MediaSessionPlugin {
     mediaSession.setActionHandler(options.action, handler);
     if (handler) this.actions.add(options.action);
     else this.actions.delete(options.action);
+    return { generation: this.generation };
   }
 
   async removeAllListeners(): Promise<void> {
@@ -49,6 +54,7 @@ export class MediaSessionWeb extends WebPlugin implements MediaSessionPlugin {
       navigator.mediaSession.setActionHandler(action, null);
     }
     this.actions.clear();
+    this.generation++;
     await super.removeAllListeners();
   }
 

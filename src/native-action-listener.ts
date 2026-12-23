@@ -25,7 +25,7 @@ async function resetNativeActionListeners(): Promise<void> {
 // Capacitor copies the window event's JSON fields onto the Event itself.
 globalThis.addEventListener?.('capgoMediaSessionListenersRemoved', (event: Event & { generation?: number }) => {
   if (event.generation !== undefined) {
-    if (event.generation <= generation) return;
+    if (event.generation <= (current?.generation ?? generation)) return;
     generation = event.generation;
   }
   // Native teardown alone does not release the callback ID in the JS bridge.
@@ -63,15 +63,19 @@ function subscribe(native: ActionListenerRegistration, dispatch: (event: ActionD
 export async function ensureNativeActionListenerWithDispatch(
   native: ActionListenerRegistration,
   dispatch: (event: ActionDetails) => void,
-  register: () => Promise<void>,
+  register: () => Promise<void | { generation: number }>,
 ): Promise<void> {
   // A reset can invalidate either phase. Allow one replacement, never commit a stale registration.
   for (let attempt = 0; attempt < 2; attempt++) {
     const listener = subscribe(native, dispatch);
     await listener.handle;
     if (listener !== current) continue;
-    await register();
-    if (listener === current && listener.generation === generation) return;
+    const result = await register();
+    if (listener === current) {
+      // The listener's installation generation already includes any earlier, undelivered resets.
+      if (result?.generation !== undefined) listener.generation = result.generation;
+      return;
+    }
   }
   throw new Error('Media session listeners reset during registration');
 }

@@ -46,6 +46,7 @@ public class MediaSessionPlugin extends Plugin {
     private double playbackRate = 1.0;
 
     private long listenerGeneration;
+    private long actionListenerGeneration;
     private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
     private final Map<String, PluginCall> callbackActionHandlers = new ConcurrentHashMap<>();
 
@@ -328,6 +329,15 @@ public class MediaSessionPlugin extends Plugin {
         updateServiceActionsIfNeeded();
     }
 
+    @Override
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    public void addListener(PluginCall call) {
+        if ("actionHandler".equals(call.getString("eventName"))) {
+            actionListenerGeneration = listenerGeneration;
+        }
+        super.addListener(call);
+    }
+
     @PluginMethod
     public void setActionHandlerListener(PluginCall call) {
         String action = call.getString("action");
@@ -343,7 +353,9 @@ public class MediaSessionPlugin extends Plugin {
         } else {
             clearActionHandler(action);
         }
-        call.resolve();
+        JSObject result = new JSObject();
+        result.put("generation", actionListenerGeneration);
+        call.resolve(result);
         updateServiceActionsIfNeeded();
     }
 

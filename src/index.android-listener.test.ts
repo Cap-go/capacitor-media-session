@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { expect, mock, test } from 'bun:test';
 
 import type { ActionDetails } from './definitions';
+import { peekBridgeActionHandler } from './test-support/bridge';
 import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 test('Android disable then enable after reset finishes enabled with one delivery', async () => {
@@ -82,9 +83,13 @@ for (const mode of ['listener', 'legacy code', 'legacy message']) {
       const pending = MediaSession.setActionHandler(options, first);
       options.action = 'pause';
       await pending;
+      const firstCallback = deliver;
+      expect(peekBridgeActionHandler('play')).toBe(first);
       deliver({ action: 'play' });
       expect(first).toHaveBeenCalledTimes(1);
       await MediaSession.setActionHandler({ action: 'play' }, second);
+      const secondCallback = deliver;
+      expect(peekBridgeActionHandler('play')).toBe(second);
       deliver({ action: 'play' });
       await MediaSession.setActionHandler({ action: 'play' }, null);
       deliver({ action: 'play' });
@@ -92,7 +97,16 @@ for (const mode of ['listener', 'legacy code', 'legacy message']) {
       expect(second).toHaveBeenCalledTimes(1);
       const calls = [first, second, null].map((handler) => [{ action: 'play', enabled: !!handler }, handler]);
       expect(native.setActionHandlerListener.mock.calls).toEqual(calls.map(([options]) => [options]));
-      expect(native.setActionHandler.mock.calls).toEqual(mode === 'listener' ? [] : calls);
+      // The exact app handlers are committed above. The native callbacks must now be distinct gates.
+      const directCalls = calls.map(([options], i) => [options, [firstCallback, secondCallback, null][i]]);
+      expect(native.setActionHandler.mock.calls).toEqual(mode === 'listener' ? [] : directCalls);
+      if (mode !== 'listener') {
+        expect(firstCallback).not.toBe(secondCallback);
+        firstCallback({ action: 'play' });
+        secondCallback({ action: 'play' });
+        expect(first).toHaveBeenCalledTimes(1);
+        expect(second).toHaveBeenCalledTimes(1);
+      }
       const failure = new Error('registration failed');
       native.setActionHandlerListener.mockRejectedValueOnce(failure);
       await expect(MediaSession.setActionHandler({ action: 'play' }, first)).rejects.toBe(failure);

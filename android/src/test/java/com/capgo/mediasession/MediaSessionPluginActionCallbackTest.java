@@ -137,6 +137,23 @@ public class MediaSessionPluginActionCallbackTest {
     }
 
     @Test
+    public void registrationReportsGenerationAtListenerInstallation() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        plugin.setBridge(mock(Bridge.class));
+        addActionListener(plugin);
+        plugin.removeAllListeners();
+        addActionListener(plugin);
+        plugin.removeAllListeners();
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        PluginCall call = spy(MediaSessionPluginTestCalls.listenerCall(options));
+        plugin.setActionHandlerListener(call);
+        org.mockito.ArgumentCaptor<JSObject> result = org.mockito.ArgumentCaptor.forClass(JSObject.class);
+        verify(call).resolve(result.capture());
+        assertEquals(1, result.getValue().getInteger("generation").intValue());
+    }
+
+    @Test
     public void replacementKeepsPlayEnabledForConcurrentServiceRead() {
         MediaSessionPlugin plugin = new MediaSessionPlugin();
         Bridge bridge = mock(Bridge.class);

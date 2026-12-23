@@ -101,12 +101,17 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
     }
 
     func registerActionHandler(action: String, afterBackgroundReset reset: CAPPluginCall? = nil) {
+        let expectedGeneration = reset == nil
+            ? plugin.actionListenerGeneration
+            : plugin.snapshotRemoteCommandGeneration() + 1
         let settled = expectation(description: "register \(action)")
         let call = makePluginCall(
             callbackId: "set-action-\(action)-\(UUID().uuidString)",
             methodName: "setActionHandler",
             options: ["action": action, "enabled": true],
-            success: { _, _ in
+            success: { result, _ in
+                let payload = result?.data as? [String: Any]
+                XCTAssertEqual(payload?["generation"] as? UInt64, expectedGeneration)
                 settled.fulfill()
             },
             error: { _ in

@@ -69,6 +69,16 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // A reset between addListener and registration must still invalidate that listener.
+    private(set) var actionListenerGeneration: UInt64 = 0
+
+    override public func addListener(_ call: CAPPluginCall) {
+        if call.getString("eventName") == "actionHandler" {
+            actionListenerGeneration = snapshotRemoteCommandGeneration()
+        }
+        super.addListener(call)
+    }
+
     override public func removeAllListeners(_ call: CAPPluginCall) {
         if Thread.isMainThread {
             let generation = bumpRemoteCommandConfigurationGeneration()
