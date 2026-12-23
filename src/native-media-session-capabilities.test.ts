@@ -70,6 +70,26 @@ describe('native-media-session-capabilities', () => {
     });
   });
 
+  test('does not cache transient diagnostic failures', async () => {
+    await withPluginHeadersAsync([{ name: 'MediaSession', methods: [] }], 'ios', async () => {
+      let attempts = 0;
+      const read = async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error('transient');
+        }
+        return {
+          orphanMediaButtonGuardCount: 0,
+          setActionHandlerHonorsEnabled: true,
+        };
+      };
+
+      expect(await nativeMediaSessionSupportsActionHandlerEnabled(read)).toBe(false);
+      expect(await nativeMediaSessionSupportsActionHandlerEnabled(read)).toBe(true);
+      expect(attempts).toBe(2);
+    });
+  });
+
   test('nativeMediaSessionSupportsActionHandlerEnabled checks setActionHandlerHonorsEnabled', async () => {
     await withPluginHeadersAsync([{ name: 'MediaSession', methods: [] }], 'ios', async () => {
       const supports = await nativeMediaSessionSupportsActionHandlerEnabled(async () => ({

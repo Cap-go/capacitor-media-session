@@ -1,6 +1,8 @@
 import type { MediaSessionAction } from './definitions';
 
-const androidLegacyCallbackIds = new Map<MediaSessionAction, string>();
+type LegacyCallbackRelease = () => void | Promise<void>;
+
+const androidLegacyCallbackReleases = new Map<MediaSessionAction, LegacyCallbackRelease>();
 const androidLegacyRegistrationTurn = new Map<MediaSessionAction, Promise<void>>();
 
 export function runAndroidLegacyActionTurn(action: MediaSessionAction, work: () => Promise<void>): Promise<void> {
@@ -10,19 +12,12 @@ export function runAndroidLegacyActionTurn(action: MediaSessionAction, work: () 
   return next;
 }
 
-export function forgetAndroidLegacyActionCallback(action: MediaSessionAction): void {
-  androidLegacyCallbackIds.delete(action);
-}
-
-export function releaseAndroidLegacyActionCallback(action: MediaSessionAction): void {
-  forgetAndroidLegacyActionCallback(action);
-}
-
-export function trackAndroidLegacyActionCallback(action: MediaSessionAction, callbackId: unknown): void {
-  if (typeof callbackId !== 'string' || callbackId === '' || callbackId === '-1') {
-    return;
+export async function releaseAndroidLegacyActionCallback(action: MediaSessionAction): Promise<void> {
+  const release = androidLegacyCallbackReleases.get(action);
+  androidLegacyCallbackReleases.delete(action);
+  if (release) {
+    await Promise.resolve(release());
   }
-  androidLegacyCallbackIds.set(action, callbackId);
 }
 
 export async function trackAndroidLegacyActionCallbackFromRegistration(
@@ -30,14 +25,26 @@ export async function trackAndroidLegacyActionCallbackFromRegistration(
   registration: unknown,
 ): Promise<void> {
   const resolved = await Promise.resolve(registration as PromiseLike<unknown>);
-  trackAndroidLegacyActionCallback(action, resolved);
+  if (
+    resolved != null &&
+    typeof resolved === 'object' &&
+    'remove' in resolved &&
+    typeof (resolved as { remove?: unknown }).remove === 'function'
+  ) {
+    const remove = (resolved as { remove: () => void | Promise<void> }).remove.bind(resolved);
+    androidLegacyCallbackReleases.set(action, remove);
+  }
 }
 
 export function androidLegacyCallbackCountForTesting(): number {
-  return androidLegacyCallbackIds.size;
+  return androidLegacyCallbackReleases.size;
 }
 
 export function resetAndroidLegacyRegistrationTurnForTesting(): void {
   androidLegacyRegistrationTurn.clear();
-  androidLegacyCallbackIds.clear();
+  androidLegacyCallbackReleases.clear();
+}
+
+export function peekAndroidLegacyReleaseForTesting(action: MediaSessionAction): LegacyCallbackRelease | undefined {
+  return androidLegacyCallbackReleases.get(action);
 }

@@ -92,6 +92,8 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         registerActionHandler(action: "play")
         plugin.testingTearDownAllRemoteCommandTargets()
         XCTAssertEqual(plugin.testingRecordedProductionRemoveTargetCount, 1)
+        XCTAssertTrue(plugin.testingProductionRemoveTargetPerformed)
+        XCTAssertEqual(targetSpy.removedTargets.count, 1)
     }
 
     func testTeardownDoesNotDisableSharedPlayCommandAfterExternalEnable() {

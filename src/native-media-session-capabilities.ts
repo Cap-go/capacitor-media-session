@@ -34,9 +34,10 @@ export async function nativeMediaSessionSupportsActionHandlerEnabled(
   }
   try {
     const state = await readDiagnosticState();
-    cachedSupportsActionHandlerEnabled = state.setActionHandlerHonorsEnabled === true;
+    const supports = state.setActionHandlerHonorsEnabled === true;
+    cachedSupportsActionHandlerEnabled = supports;
+    return supports;
   } catch {
-    cachedSupportsActionHandlerEnabled = false;
+    return false;
   }
-  return cachedSupportsActionHandlerEnabled;
 }

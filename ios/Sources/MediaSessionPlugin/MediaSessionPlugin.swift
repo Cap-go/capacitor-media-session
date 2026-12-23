@@ -26,28 +26,48 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var testingRemoteCommandRemoveTargetHandler: ((String) -> Void)?
     internal var testingRemoteCommandRemoveTargetImpl: ((MPRemoteCommand, Any) -> Void)?
     internal var testingRecordedProductionRemoveTargetCount: Int = 0
+    internal var testingProductionRemoveTargetPerformed: Bool = false
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
 
     func testingResetProductionRemoveTargetCount() {
         testingRecordedProductionRemoveTargetCount = 0
+        testingProductionRemoveTargetPerformed = false
+    }
+
+    func remoteCommandGenerationAtEnqueue() -> UInt64 {
+        if Thread.isMainThread {
+            return remoteCommandConfigurationGeneration
+        }
+        return DispatchQueue.main.sync {
+            remoteCommandConfigurationGeneration
+        }
     }
 
     deinit {
+        let tokensByAction = actionTargetTokens
+        guard !tokensByAction.isEmpty else {
+            return
+        }
         if Thread.isMainThread {
-            tearDownAllRemoteCommandTargets()
+            RemoteCommandTargetTeardown.removeTokens(tokensByAction)
         } else {
-            DispatchQueue.main.async { [self] in
-                self.tearDownAllRemoteCommandTargets()
+            DispatchQueue.main.sync {
+                RemoteCommandTargetTeardown.removeTokens(tokensByAction)
             }
         }
     }
 
     public override func removeAllListeners(_ call: CAPPluginCall) {
+        if Thread.isMainThread {
+            tearDownAllRemoteCommandTargets()
+            super.removeAllListeners(call)
+            return
+        }
         DispatchQueue.main.async {
             self.tearDownAllRemoteCommandTargets()
+            super.removeAllListeners(call)
         }
-        super.removeAllListeners(call)
     }
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).

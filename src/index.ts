@@ -3,12 +3,13 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { dispatchBridgeActionHandler, setBridgeActionHandler } from './action-handler-bridge';
 import { androidUsesActionHandlerCallback, androidUsesActionHandlerListener } from './android-action-handler-mode';
 import {
-  forgetAndroidLegacyActionCallback,
+  releaseAndroidLegacyActionCallback,
   runAndroidLegacyActionTurn,
   trackAndroidLegacyActionCallbackFromRegistration,
 } from './android-legacy-action-callbacks';
 import type { ActionDetails, ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
-import { shouldRegisterLegacyIosNativeTarget } from './ios-legacy-action-handler';
+import { markLegacyIosNativeTargetRegistered, shouldAttemptLegacyIosNativeTarget } from './ios-legacy-action-handler';
+import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
 import {
   nativeMediaSessionPluginIsLinked,
   nativeMediaSessionSupportsActionHandlerEnabled,
@@ -65,20 +66,22 @@ const MediaSession: MediaSessionPlugin = {
     const enabled = handler != null;
 
     if (platform === 'ios') {
-      if (!nativeMediaSessionPluginIsLinked()) {
-        await MediaSessionNative.setActionHandler(options, handler);
-        return;
-      }
-      await ensureNativeActionListener();
-      setBridgeActionHandler(options.action, handler);
-      if (await nativeMediaSessionSupportsActionHandlerEnabled(readDiagnosticState)) {
-        await MediaSessionNative.setActionHandler({ ...options, enabled });
-        return;
-      }
-      if (shouldRegisterLegacyIosNativeTarget(options.action, enabled)) {
-        await MediaSessionNative.setActionHandler({ action: options.action });
-      }
-      return;
+      return runIosSetActionHandlerTurn(async () => {
+        if (!nativeMediaSessionPluginIsLinked()) {
+          await MediaSessionNative.setActionHandler(options, handler);
+          return;
+        }
+        await ensureNativeActionListener();
+        setBridgeActionHandler(options.action, handler);
+        if (await nativeMediaSessionSupportsActionHandlerEnabled(readDiagnosticState)) {
+          await MediaSessionNative.setActionHandler({ ...options, enabled });
+          return;
+        }
+        if (shouldAttemptLegacyIosNativeTarget(options.action, enabled)) {
+          await MediaSessionNative.setActionHandler({ action: options.action });
+          markLegacyIosNativeTargetRegistered(options.action);
+        }
+      });
     }
 
     if (platform === 'android') {
@@ -90,14 +93,13 @@ const MediaSession: MediaSessionPlugin = {
       }
       if (androidUsesActionHandlerCallback()) {
         await runAndroidLegacyActionTurn(options.action, async () => {
+          await releaseAndroidLegacyActionCallback(options.action);
           if (enabled) {
-            forgetAndroidLegacyActionCallback(options.action);
             await trackAndroidLegacyActionCallbackFromRegistration(
               options.action,
               MediaSessionNative.setActionHandler(options, handler),
             );
           } else {
-            forgetAndroidLegacyActionCallback(options.action);
             await MediaSessionNative.setActionHandler({ ...options, enabled: false });
           }
         });

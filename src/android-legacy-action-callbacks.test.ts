@@ -2,44 +2,38 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   androidLegacyCallbackCountForTesting,
-  forgetAndroidLegacyActionCallback,
+  peekAndroidLegacyReleaseForTesting,
   releaseAndroidLegacyActionCallback,
   resetAndroidLegacyRegistrationTurnForTesting,
   runAndroidLegacyActionTurn,
-  trackAndroidLegacyActionCallback,
   trackAndroidLegacyActionCallbackFromRegistration,
 } from './android-legacy-action-callbacks';
 
 describe('android-legacy-action-callbacks', () => {
-  test('tracks and releases callback ids without fromNative', () => {
-    let fromNativeCalls = 0;
-    const scope = globalThis as unknown as { Capacitor?: { fromNative?: () => void } };
-    const previous = scope.Capacitor;
-    scope.Capacitor = {
-      fromNative: () => {
-        fromNativeCalls += 1;
+  test('release invokes Capacitor handle.remove', async () => {
+    resetAndroidLegacyRegistrationTurnForTesting();
+    let removeCalls = 0;
+    const handle = {
+      remove: () => {
+        removeCalls += 1;
       },
     };
 
-    trackAndroidLegacyActionCallback('play', 'callback-7');
+    await trackAndroidLegacyActionCallbackFromRegistration('play', Promise.resolve(handle));
     expect(androidLegacyCallbackCountForTesting()).toBe(1);
 
-    releaseAndroidLegacyActionCallback('play');
+    await releaseAndroidLegacyActionCallback('play');
     expect(androidLegacyCallbackCountForTesting()).toBe(0);
-    expect(fromNativeCalls).toBe(0);
-
-    scope.Capacitor = previous;
+    expect(removeCalls).toBe(1);
   });
 
-  test('resolves Promise registration to callback id (Capacitor 9)', async () => {
+  test('does not track string callback ids without a remove handle', async () => {
     resetAndroidLegacyRegistrationTurnForTesting();
-    forgetAndroidLegacyActionCallback('pause');
 
     await trackAndroidLegacyActionCallbackFromRegistration('pause', Promise.resolve('callback-cap-9'));
 
-    expect(androidLegacyCallbackCountForTesting()).toBe(1);
-    releaseAndroidLegacyActionCallback('pause');
     expect(androidLegacyCallbackCountForTesting()).toBe(0);
+    expect(peekAndroidLegacyReleaseForTesting('pause')).toBeUndefined();
   });
 
   test('serializes concurrent legacy turns per action', async () => {
