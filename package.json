@@ -35,7 +35,7 @@
     "controls"
   ],
   "scripts": {
-    "test": "bun test ./src/**/*.test.ts",
+    "test": "bun test src",
     "verify": "npm run verify:ios && npm run verify:android && npm run verify:web",
     "verify:ios": "xcodebuild -scheme CapgoCapacitorMediaSession -destination generic/platform=iOS build && rm -rf build/ios-test-results.xcresult && xcodebuild test -scheme CapgoCapacitorMediaSession -destination \"$(node scripts/ios-test-destination.mjs)\" -skipPackagePluginValidation -parallel-testing-enabled NO -resultBundlePath build/ios-test-results.xcresult",
     "verify:android": "cd android && ./gradlew clean build test && cd ..",
