@@ -65,12 +65,44 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
     func testTeardownRemovesRemoteCommandTargets() {
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+        XCTAssertEqual(targetSpy.addedTargets.count, 1)
 
         plugin.testingTearDownAllRemoteCommandTargets()
 
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
+        XCTAssertEqual(targetSpy.removedTargets.count, 1)
+        XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
         plugin.testingInvokeRemoteCommand("play")
         XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testBridgeResetRemoveAllListenersTearsDownRemoteTargets() {
+        registerActionHandler(action: "pause")
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("pause"))
+        let call = makePluginCall(
+            callbackId: "remove-all-listeners",
+            methodName: "removeAllListeners",
+            options: [:],
+            success: { _, _ in },
+            error: { _ in XCTFail("removeAllListeners failed") }
+        )
+
+        plugin.testingSimulateBridgeResetRemoveAllListeners(call)
+
+        XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("pause"))
+        plugin.testingInvokeRemoteCommand("pause")
+        XCTAssertTrue(receivedActions.isEmpty)
+    }
+
+    func testUnregisterRestoresPlayCommandIsEnabledSnapshot() {
+        let commandCenter = MPRemoteCommandCenter.shared()
+        commandCenter.playCommand.isEnabled = false
+
+        registerActionHandler(action: "play")
+        XCTAssertTrue(commandCenter.playCommand.isEnabled)
+
+        removeActionHandler(action: "play")
+        XCTAssertFalse(commandCenter.playCommand.isEnabled)
     }
 
     func testRemovedHandlerDoesNotFire() {

@@ -43,6 +43,7 @@ public class MediaSessionPlugin extends Plugin {
     private double playbackRate = 1.0;
 
     private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
+    private final Map<String, PluginCall> callbackActionHandlers = new ConcurrentHashMap<>();
 
     private MediaSessionService service;
 
@@ -294,7 +295,7 @@ public class MediaSessionPlugin extends Plugin {
         call.resolve();
     }
 
-    @PluginMethod
+    @PluginMethod(returnType = PluginMethod.RETURN_CALLBACK)
     public void setActionHandler(PluginCall call) {
         String action = call.getString("action");
         if (action == null) {
@@ -304,14 +305,67 @@ public class MediaSessionPlugin extends Plugin {
 
         boolean enabled = call.getBoolean("enabled", true);
         if (!enabled) {
-            actionHandlers.remove(action);
+            clearActionHandler(action);
+            resolveCallIfTracked(call);
+            updateServiceActionsIfNeeded();
+            return;
+        }
+
+        call.setKeepAlive(true);
+        actionHandlers.put(action, Boolean.TRUE);
+        PluginCall previous = callbackActionHandlers.put(action, call);
+        if (previous != null && previous != call) {
+            previous.release(getBridge());
+        }
+        updateServiceActionsIfNeeded();
+    }
+
+    @PluginMethod
+    public void setActionHandlerListener(PluginCall call) {
+        String action = call.getString("action");
+        if (action == null) {
+            call.reject("action is required");
+            return;
+        }
+
+        boolean enabled = call.getBoolean("enabled", true);
+        if (!enabled) {
+            clearActionHandler(action);
         } else {
             actionHandlers.put(action, Boolean.TRUE);
         }
         call.resolve();
+        updateServiceActionsIfNeeded();
+    }
+
+    private void clearActionHandler(String action) {
+        actionHandlers.remove(action);
+        PluginCall callback = callbackActionHandlers.remove(action);
+        if (callback != null) {
+            callback.release(getBridge());
+        }
+    }
+
+    private void resolveCallIfTracked(PluginCall call) {
+        if (call != null && !PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId())) {
+            call.resolve();
+        }
+    }
+
+    private void updateServiceActionsIfNeeded() {
         if (service != null) {
             service.updatePossibleActions();
         }
+    }
+
+    @Override
+    public void removeAllListeners() {
+        actionHandlers.clear();
+        for (PluginCall callback : callbackActionHandlers.values()) {
+            callback.release(getBridge());
+        }
+        callbackActionHandlers.clear();
+        super.removeAllListeners();
     }
 
     public boolean hasActionHandler(String action) {
@@ -326,6 +380,10 @@ public class MediaSessionPlugin extends Plugin {
         }
     }
 
+    void setActionHandlerListenerForTesting(String action, boolean enabled) {
+        setActionHandlerForTesting(action, enabled);
+    }
+
     public void actionCallback(String action) {
         actionCallback(action, new JSObject());
     }
@@ -336,7 +394,16 @@ public class MediaSessionPlugin extends Plugin {
             return;
         }
         data.put("action", action);
-        notifyListeners("actionHandler", data);
+        if (hasListeners("actionHandler")) {
+            notifyListeners("actionHandler", data);
+            return;
+        }
+        PluginCall callback = callbackActionHandlers.get(action);
+        if (callback != null && !PluginCall.CALLBACK_ID_DANGLING.equals(callback.getCallbackId())) {
+            callback.resolve(data);
+        } else {
+            Log.d(TAG, "No delivery path for action " + action);
+        }
     }
 
     @PluginMethod
