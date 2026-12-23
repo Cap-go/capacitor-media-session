@@ -52,6 +52,27 @@ final class MediaSessionPluginActionHandlerTests: XCTestCase {
         XCTAssertEqual(receivedActions.last?["action"] as? String, "play")
     }
 
+    func testDisableWithoutRegistrationDoesNotDisablePlayCommand() {
+        let commandCenter = MPRemoteCommandCenter.shared()
+        commandCenter.playCommand.isEnabled = true
+
+        removeActionHandler(action: "play")
+
+        XCTAssertTrue(commandCenter.playCommand.isEnabled)
+        XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
+    }
+
+    func testTeardownRemovesRemoteCommandTargets() {
+        registerActionHandler(action: "play")
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+
+        plugin.testingTearDownAllRemoteCommandTargets()
+
+        XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
+        plugin.testingInvokeRemoteCommand("play")
+        XCTAssertTrue(receivedActions.isEmpty)
+    }
+
     func testRemovedHandlerDoesNotFire() {
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))

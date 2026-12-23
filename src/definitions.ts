@@ -7,6 +7,13 @@ declare module '@capacitor/cli' {
      */
     MediaSession?: {
       /**
+       * Android only. When `"always"`, the foreground media session service starts at plugin
+       * load and stays running. When omitted, the service starts only during playback.
+       *
+       * @example "always"
+       */
+      foregroundService?: 'always' | '';
+      /**
        * iOS only. When `true` (default), `setPlaybackState({ playbackState: 'playing' })`
        * changes an audio session that is exactly `.soloAmbient` category, `.default` mode
        * and no options to `.playback` before activating it, so audio keeps playing when the

@@ -21,9 +21,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -42,7 +42,7 @@ public class MediaSessionPlugin extends Plugin {
     private double position = 0.0;
     private double playbackRate = 1.0;
 
-    private final Map<String, PluginCall> actionHandlers = new HashMap<>();
+    private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
 
     private MediaSessionService service;
 
@@ -294,40 +294,36 @@ public class MediaSessionPlugin extends Plugin {
         call.resolve();
     }
 
-    @PluginMethod(returnType = PluginMethod.RETURN_CALLBACK)
+    @PluginMethod
     public void setActionHandler(PluginCall call) {
         String action = call.getString("action");
         if (action == null) {
-            call.resolve();
+            call.reject("action is required");
             return;
         }
 
         boolean enabled = call.getBoolean("enabled", true);
         if (!enabled) {
-            PluginCall existing = actionHandlers.remove(action);
-            if (existing != null) {
-                existing.release(getBridge());
-            }
-            call.resolve();
-            if (service != null) {
-                service.updatePossibleActions();
-            }
-            return;
+            actionHandlers.remove(action);
+        } else {
+            actionHandlers.put(action, Boolean.TRUE);
         }
-
-        call.setKeepAlive(true);
-        PluginCall previous = actionHandlers.put(action, call);
-        if (previous != null && previous != call) {
-            previous.release(getBridge());
-        }
+        call.resolve();
         if (service != null) {
             service.updatePossibleActions();
         }
     }
 
     public boolean hasActionHandler(String action) {
-        PluginCall handler = actionHandlers.get(action);
-        return handler != null && !PluginCall.CALLBACK_ID_DANGLING.equals(handler.getCallbackId());
+        return Boolean.TRUE.equals(actionHandlers.get(action));
+    }
+
+    void setActionHandlerForTesting(String action, boolean enabled) {
+        if (enabled) {
+            actionHandlers.put(action, Boolean.TRUE);
+        } else {
+            actionHandlers.remove(action);
+        }
     }
 
     public void actionCallback(String action) {
@@ -335,13 +331,12 @@ public class MediaSessionPlugin extends Plugin {
     }
 
     public void actionCallback(String action, JSObject data) {
-        PluginCall handler = actionHandlers.get(action);
-        if (handler != null && !PluginCall.CALLBACK_ID_DANGLING.equals(handler.getCallbackId())) {
-            data.put("action", action);
-            handler.resolve(data);
-        } else {
+        if (!hasActionHandler(action)) {
             Log.d(TAG, "No handler for action " + action);
+            return;
         }
+        data.put("action", action);
+        notifyListeners("actionHandler", data);
     }
 
     @PluginMethod

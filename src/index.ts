@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import { dispatchBridgeActionHandler, setBridgeActionHandler } from './action-handler-bridge';
-import type { ActionDetails, ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
+import type { ActionDetails, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
 
 type NativeActionHandlerOptions = ActionHandlerOptions & {
   enabled?: boolean;
@@ -12,25 +12,26 @@ type NativeMediaSessionPlugin = MediaSessionPlugin & {
     eventName: 'actionHandler',
     listenerFunc: (event: ActionDetails) => void,
   ): Promise<{ remove: () => Promise<void> }>;
-  setActionHandler(options: NativeActionHandlerOptions, handler?: ActionHandler | null): Promise<void>;
+  setActionHandler(options: NativeActionHandlerOptions): Promise<void>;
 };
 
 const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSession', {
   web: () => import('./web').then((m) => new m.MediaSessionWeb()),
 });
 
-let iosActionListenerRegistration: Promise<void> | undefined;
+let nativeActionListenerRegistration: Promise<void> | undefined;
 
-async function ensureIosActionListener(): Promise<void> {
-  if (Capacitor.getPlatform() !== 'ios') {
+async function ensureNativeActionListener(): Promise<void> {
+  const platform = Capacitor.getPlatform();
+  if (platform !== 'ios' && platform !== 'android') {
     return;
   }
-  if (!iosActionListenerRegistration) {
-    iosActionListenerRegistration = MediaSessionNative.addListener('actionHandler', (event) => {
+  if (!nativeActionListenerRegistration) {
+    nativeActionListenerRegistration = MediaSessionNative.addListener('actionHandler', (event) => {
       dispatchBridgeActionHandler(event);
     }).then(() => undefined);
   }
-  await iosActionListenerRegistration;
+  await nativeActionListenerRegistration;
 }
 
 const MediaSession: MediaSessionPlugin = {
@@ -43,19 +44,10 @@ const MediaSession: MediaSessionPlugin = {
   async setActionHandler(options, handler) {
     const platform = Capacitor.getPlatform();
 
-    if (platform === 'ios') {
-      await ensureIosActionListener();
+    if (platform === 'ios' || platform === 'android') {
+      await ensureNativeActionListener();
       setBridgeActionHandler(options.action, handler);
       await MediaSessionNative.setActionHandler({ ...options, enabled: handler != null });
-      return;
-    }
-
-    if (platform === 'android') {
-      if (handler) {
-        await MediaSessionNative.setActionHandler(options, handler);
-        return;
-      }
-      await MediaSessionNative.setActionHandler({ ...options, enabled: false });
       return;
     }
 

@@ -20,7 +20,12 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     private var nowPlayingInfo: [String: Any] = [:]
     private var actionTargetTokens: [String: Any] = [:]
     private var registeredActionEmitters: [String: () -> Void] = [:]
+    private var actionsWithPluginRemoteRegistration = Set<String>()
     private var metadataRequestGeneration: UInt64 = 0
+
+    deinit {
+        tearDownAllRemoteCommandTargets()
+    }
 
     internal final class TestingRemoteCommandTargetSpy {
         private(set) var addedTargets: [(action: String, token: Any)] = []
@@ -264,8 +269,9 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         removeActionTarget(for: action, command: command)
         guard enabled else {
-            command.isEnabled = false
-            registeredActionEmitters.removeValue(forKey: action)
+            if actionsWithPluginRemoteRegistration.remove(action) != nil {
+                command.isEnabled = false
+            }
             return
         }
         registeredActionEmitters.removeValue(forKey: action)
@@ -273,6 +279,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         actionTargetTokens[action] = token
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
         command.isEnabled = true
+        actionsWithPluginRemoteRegistration.insert(action)
     }
 
     private func configureActionHandler(
@@ -283,8 +290,9 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         removeActionTarget(for: action, command: command)
         guard enabled else {
-            command.isEnabled = false
-            registeredActionEmitters.removeValue(forKey: action)
+            if actionsWithPluginRemoteRegistration.remove(action) != nil {
+                command.isEnabled = false
+            }
             return
         }
         registeredActionEmitters[action] = emit
@@ -296,6 +304,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         actionTargetTokens[action] = token
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: token)
         command.isEnabled = true
+        actionsWithPluginRemoteRegistration.insert(action)
     }
 
     private func removeActionTarget(for action: String, command: MPRemoteCommand) {
@@ -304,6 +313,49 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
         }
         registeredActionEmitters.removeValue(forKey: action)
+    }
+
+    private func remoteCommand(for action: String, commandCenter: MPRemoteCommandCenter) -> MPRemoteCommand? {
+        switch action {
+        case "play":
+            return commandCenter.playCommand
+        case "pause":
+            return commandCenter.pauseCommand
+        case "nexttrack":
+            return commandCenter.nextTrackCommand
+        case "previoustrack":
+            return commandCenter.previousTrackCommand
+        case "seekforward":
+            return commandCenter.skipForwardCommand
+        case "seekbackward":
+            return commandCenter.skipBackwardCommand
+        case "stop":
+            return commandCenter.stopCommand
+        case "seekto":
+            return commandCenter.changePlaybackPositionCommand
+        default:
+            return nil
+        }
+    }
+
+    private func tearDownAllRemoteCommandTargets() {
+        let commandCenter = MPRemoteCommandCenter.shared()
+        let registeredActions = Array(actionTargetTokens.keys)
+        for action in registeredActions {
+            guard let command = remoteCommand(for: action, commandCenter: commandCenter) else {
+                continue
+            }
+            removeActionTarget(for: action, command: command)
+            if actionsWithPluginRemoteRegistration.remove(action) != nil {
+                command.isEnabled = false
+            }
+        }
+        actionsWithPluginRemoteRegistration.removeAll()
+        registeredActionEmitters.removeAll()
+    }
+
+    internal func testingTearDownAllRemoteCommandTargets() {
+        tearDownAllRemoteCommandTargets()
     }
 
     /// Whether `configureActionHandler` currently holds an MPRemoteCommand target token for the action.
