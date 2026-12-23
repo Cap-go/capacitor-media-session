@@ -1,4 +1,5 @@
 import Capacitor
+import MediaPlayer
 import XCTest
 @testable import MediaSessionPlugin
 
@@ -7,23 +8,56 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
     var plugin: MediaSessionPlugin!
     var receivedActions: [[String: Any]] = []
     var targetSpy: MediaSessionPlugin.TestingRemoteCommandTargetSpy!
+    var fakePlayCommand = FakeRemoteCommand()
+    var fakePauseCommand = FakeRemoteCommand()
+    private var sharedHostTokens: [(MPRemoteCommand, Any)] = []
 
     override func setUp() {
         super.setUp()
         receivedActions = []
+        fakePlayCommand = FakeRemoteCommand()
+        fakePauseCommand = FakeRemoteCommand()
+        sharedHostTokens = []
         plugin = MediaSessionPlugin()
         targetSpy = MediaSessionPlugin.TestingRemoteCommandTargetSpy()
         plugin.testingRemoteCommandTargetSpy = targetSpy
         plugin.testingRemoteCommandTargetRemoverFactory = nil
+        plugin.testingRemoteCommandForAction = { [weak self] action in
+            switch action {
+            case "play":
+                return self?.fakePlayCommand
+            case "pause":
+                return self?.fakePauseCommand
+            default:
+                return nil
+            }
+        }
         RemoteCommandTargetTeardown.testingRemoverFactory = nil
         plugin.eventListeners = NSMutableDictionary()
         addActionHandlerListener()
     }
 
     override func tearDown() {
+        for (command, token) in sharedHostTokens {
+            command.removeTarget(token)
+        }
+        sharedHostTokens.removeAll()
+        plugin?.testingRemoteCommandForAction = nil
+        plugin?.testingRemoteCommandTargetRemoverFactory = nil
         RemoteCommandTargetTeardown.testingRemoverFactory = nil
-        plugin.testingRemoteCommandTargetRemoverFactory = nil
+        fakePlayCommand = FakeRemoteCommand()
+        fakePauseCommand = FakeRemoteCommand()
+        plugin = nil
         super.tearDown()
+    }
+
+    func addSharedHostTarget(
+        on command: MPRemoteCommand,
+        handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { _ in .success }
+    ) -> Any {
+        let token = command.addTarget(handler: handler)
+        sharedHostTokens.append((command, token))
+        return token
     }
 
     func addActionHandlerListener() {

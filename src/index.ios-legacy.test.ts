@@ -1,11 +1,10 @@
 import { Capacitor } from '@capacitor/core';
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 
-import { clearBridgeActionHandlers, peekBridgeActionHandler } from './action-handler-bridge';
-import { legacyIosNativeTargetIsActive, resetLegacyIosNativeRegistrationForTesting } from './ios-legacy-action-handler';
-import { resetIosSetActionHandlerTurnForTesting } from './ios-set-action-handler-turn';
-import { resetNativeMediaSessionCapabilityCacheForTesting } from './native-media-session-capabilities';
+import { peekBridgeActionHandler } from './action-handler-bridge';
+import { legacyIosNativeTargetIsActive } from './ios-legacy-action-handler';
 import type { PluginHeader } from './native-plugin-headers';
+import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 const headers: PluginHeader[] = [
   {
@@ -19,11 +18,12 @@ const headers: PluginHeader[] = [
 
 describe('MediaSession index iOS legacy path', () => {
   afterEach(() => {
-    clearBridgeActionHandlers();
-    resetLegacyIosNativeRegistrationForTesting();
-    resetNativeMediaSessionCapabilityCacheForTesting();
-    resetIosSetActionHandlerTurnForTesting();
+    resetSharedMediaSessionModuleState();
     mock.restore();
+  });
+
+  beforeEach(() => {
+    resetSharedMediaSessionModuleState();
   });
 
   test('replace then disable then re-enable uses production index routing', async () => {

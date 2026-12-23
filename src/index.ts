@@ -10,6 +10,7 @@ import {
 import type { ActionDetails, ActionHandler, ActionHandlerOptions, MediaSessionPlugin } from './definitions';
 import { applyIosLinkedLegacySetActionHandler } from './ios-linked-legacy-set-action-handler';
 import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
+import { ensureNativeActionListenerWithDispatch } from './native-action-listener';
 import {
   nativeMediaSessionPluginIsLinked,
   nativeMediaSessionSupportsActionHandlerEnabled,
@@ -37,19 +38,14 @@ const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSessio
   ios: () => import('./web').then((m) => new m.MediaSessionWeb()),
 });
 
-let nativeActionListenerRegistration: Promise<void> | undefined;
-
 async function ensureNativeActionListener(): Promise<void> {
   const platform = Capacitor.getPlatform();
   if (platform !== 'ios' && platform !== 'android') {
     return;
   }
-  if (!nativeActionListenerRegistration) {
-    nativeActionListenerRegistration = MediaSessionNative.addListener('actionHandler', (event) => {
-      dispatchBridgeActionHandler(event);
-    }).then(() => undefined);
-  }
-  await nativeActionListenerRegistration;
+  await ensureNativeActionListenerWithDispatch(MediaSessionNative, (event) => {
+    dispatchBridgeActionHandler(event);
+  });
 }
 
 async function readDiagnosticState() {

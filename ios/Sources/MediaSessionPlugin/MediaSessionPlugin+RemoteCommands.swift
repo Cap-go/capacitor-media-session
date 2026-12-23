@@ -36,73 +36,105 @@ extension MediaSessionPlugin {
 
         switch action {
         case "play":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.playCommand,
+                command: command,
                 emit: { [weak self] in
                     self?.notifyListeners("actionHandler", data: ["action": "play"])
                 }
             )
         case "pause":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.pauseCommand,
+                command: command,
                 emit: { [weak self] in
                     self?.notifyListeners("actionHandler", data: ["action": "pause"])
                 }
             )
         case "nexttrack":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.nextTrackCommand,
+                command: command,
                 emit: { [weak self] in
                     self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
                 }
             )
         case "previoustrack":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.previousTrackCommand,
+                command: command,
                 emit: { [weak self] in
                     self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
                 }
             )
         case "seekforward":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.skipForwardCommand,
+                command: command,
                 emit: { [weak self] in
                     self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
                 }
             )
         case "seekbackward":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.skipBackwardCommand,
+                command: command,
                 emit: { [weak self] in
                     self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
                 }
             )
         case "stop":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.stopCommand,
+                command: command,
                 emit: { [weak self] in
                     self?.notifyListeners("actionHandler", data: ["action": "stop"])
                 }
             )
         case "seekto":
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
+                call.reject("Unsupported action: \(action)")
+                return false
+            }
             configureActionHandler(
                 action: action,
                 enabled: enabled,
-                command: commandCenter.changePlaybackPositionCommand,
+                command: command,
                 handler: { [weak self] event in
                     guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
                         return .commandFailed
@@ -124,17 +156,21 @@ extension MediaSessionPlugin {
     func configureActionHandler(
         action: String,
         enabled: Bool,
-        command: MPRemoteCommand,
+        command: RemoteCommandRegistering,
         handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
     ) {
         guard enabled else {
+            guard actionTargetTokens[action] != nil else {
+                registeredActionEmitters.removeValue(forKey: action)
+                return
+            }
             removeActionTarget(for: action, command: command)
-            disableRemoteCommandIfNoTargetsRemain(command)
+            restoreRemoteCommandEnabledStateIfNeeded(action: action, command: command)
             return
         }
         removeActionTarget(for: action, command: command)
         registeredActionEmitters.removeValue(forKey: action)
-        markRemoteCommandEnabledIfNeeded(for: action, command: command)
+        noteRemoteCommandBeforePluginRegistration(action: action, command: command)
         let token = command.addTarget(handler: handler)
         actionTargetTokens[action] = token
         #if DEBUG
@@ -145,20 +181,24 @@ extension MediaSessionPlugin {
     func configureActionHandler(
         action: String,
         enabled: Bool,
-        command: MPRemoteCommand,
+        command: RemoteCommandRegistering,
         emit: @escaping () -> Void
     ) {
         guard enabled else {
+            guard actionTargetTokens[action] != nil else {
+                registeredActionEmitters.removeValue(forKey: action)
+                return
+            }
             removeActionTarget(for: action, command: command)
-            disableRemoteCommandIfNoTargetsRemain(command)
+            restoreRemoteCommandEnabledStateIfNeeded(action: action, command: command)
             return
         }
         registeredActionEmitters[action] = emit
         if actionTargetTokens[action] != nil {
-            markRemoteCommandEnabledIfNeeded(for: action, command: command)
+            noteRemoteCommandBeforePluginRegistration(action: action, command: command)
             return
         }
-        markRemoteCommandEnabledIfNeeded(for: action, command: command)
+        noteRemoteCommandBeforePluginRegistration(action: action, command: command)
         let handler: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus = { [weak self] _ in
             self?.registeredActionEmitters[action]?()
             return .success
@@ -170,32 +210,42 @@ extension MediaSessionPlugin {
         #endif
     }
 
-    func markRemoteCommandEnabledIfNeeded(for action: String, command: MPRemoteCommand) {
-        if command.isEnabled == false {
-            command.isEnabled = true
-        }
-    }
-
-    func disableRemoteCommandIfNoTargetsRemain(_ command: MPRemoteCommand) {
-        guard attachedTargetCount(on: command) == 0 else {
+    func noteRemoteCommandBeforePluginRegistration(action: String, command: RemoteCommandRegistering) {
+        guard remoteCommandWasEnabledBeforePlugin[action] == nil else {
+            if !command.isEnabled {
+                command.isEnabled = true
+            }
             return
         }
-        command.isEnabled = false
+        let wasEnabled = command.isEnabled
+        remoteCommandWasEnabledBeforePlugin[action] = wasEnabled
+        if wasEnabled {
+            pluginEnabledRemoteCommand[action] = false
+            return
+        }
+        command.isEnabled = true
+        pluginEnabledRemoteCommand[action] = true
     }
 
-    func attachedTargetCount(on command: MPRemoteCommand) -> Int {
-        (command.value(forKey: "targets") as? [Any])?.count ?? 0
+    func restoreRemoteCommandEnabledStateIfNeeded(action: String, command: RemoteCommandRegistering) {
+        guard actionTargetTokens[action] == nil else {
+            return
+        }
+        if pluginEnabledRemoteCommand[action] == true {
+            command.isEnabled = remoteCommandWasEnabledBeforePlugin[action] ?? false
+        }
+        remoteCommandWasEnabledBeforePlugin.removeValue(forKey: action)
+        pluginEnabledRemoteCommand.removeValue(forKey: action)
     }
 
-    func detachRemoteCommandTarget(from command: MPRemoteCommand, token: Any, action: String) {
-        let remover = remoteCommandTargetRemover(for: command)
-        remover.removeTarget(token)
+    func detachRemoteCommandTarget(from command: RemoteCommandRegistering, token: Any, action: String) {
+        command.removeTarget(token)
         #if DEBUG
         testingRemoteCommandRemoveTargetHandler?(action)
         #endif
     }
 
-    func removeActionTarget(for action: String, command: MPRemoteCommand) {
+    func removeActionTarget(for action: String, command: RemoteCommandRegistering) {
         guard let token = actionTargetTokens.removeValue(forKey: action) else {
             registeredActionEmitters.removeValue(forKey: action)
             return
@@ -205,6 +255,15 @@ extension MediaSessionPlugin {
         testingRemoteCommandTargetSpy?.recordRemove(action: action, token: token)
         #endif
         registeredActionEmitters.removeValue(forKey: action)
+    }
+
+    func remoteCommandRegistering(for action: String, commandCenter: MPRemoteCommandCenter) -> RemoteCommandRegistering? {
+        #if DEBUG
+        if let command = testingRemoteCommandForAction?(action) {
+            return command
+        }
+        #endif
+        return remoteCommand(for: action, commandCenter: commandCenter)
     }
 
     func remoteCommand(for action: String, commandCenter: MPRemoteCommandCenter) -> MPRemoteCommand? {
@@ -235,11 +294,11 @@ extension MediaSessionPlugin {
         let commandCenter = MPRemoteCommandCenter.shared()
         let registeredActions = Array(actionTargetTokens.keys)
         for action in registeredActions {
-            guard let command = remoteCommand(for: action, commandCenter: commandCenter) else {
+            guard let command = remoteCommandRegistering(for: action, commandCenter: commandCenter) else {
                 continue
             }
             removeActionTarget(for: action, command: command)
-            disableRemoteCommandIfNoTargetsRemain(command)
+            restoreRemoteCommandEnabledStateIfNeeded(action: action, command: command)
         }
         registeredActionEmitters.removeAll()
     }

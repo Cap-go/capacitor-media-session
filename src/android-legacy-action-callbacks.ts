@@ -48,19 +48,19 @@ export async function trackAndroidLegacyActionCallbackFromRegistration(
   trackAndroidLegacyActionCallback(action, resolved);
 }
 
-export function androidLegacyCallbackCountForTesting(): number {
-  return androidLegacyCallbackReleases.size;
-}
-
-export function resetAndroidLegacyRegistrationTurnForTesting(): void {
+export function clearAndroidLegacyRegistrationTurn(): void {
   androidLegacyRegistrationTurn.clear();
   androidLegacyCallbackReleases.clear();
 }
 
-export function peekAndroidLegacyReleaseForTesting(action: MediaSessionAction): LegacyCallbackRelease | undefined {
+export function peekAndroidLegacyRelease(action: MediaSessionAction): LegacyCallbackRelease | undefined {
   return androidLegacyCallbackReleases.get(action);
 }
 
-export function androidLegacyCallbackIdReleaseUsesCapacitorRemoveListenerForTesting(callbackId: string): void {
+export function androidLegacyCallbackReleaseCount(): number {
+  return androidLegacyCallbackReleases.size;
+}
+
+export function releaseCapacitorSetActionHandlerCallbackId(callbackId: string): void {
   releaseCapacitorPluginCallbackId(callbackId, 'setActionHandler');
 }

@@ -20,6 +20,8 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     var nowPlayingInfo: [String: Any] = [:]
     var actionTargetTokens: [String: Any] = [:]
     var registeredActionEmitters: [String: () -> Void] = [:]
+    var remoteCommandWasEnabledBeforePlugin: [String: Bool] = [:]
+    var pluginEnabledRemoteCommand: [String: Bool] = [:]
     var metadataRequestGeneration: UInt64 = 0
     var remoteCommandConfigurationGeneration: UInt64 = 0
     private let remoteCommandGenerationLock = NSLock()
@@ -30,6 +32,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
     internal var testingWillApplySetActionHandlerOnMain: ((UInt64) -> Void)?
+    internal var testingRemoteCommandForAction: ((String) -> RemoteCommandRegistering)?
     #endif
 
     func snapshotRemoteCommandGeneration() -> UInt64 {

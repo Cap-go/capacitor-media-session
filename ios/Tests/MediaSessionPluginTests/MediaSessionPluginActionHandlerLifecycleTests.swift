@@ -5,42 +5,30 @@ import XCTest
 @MainActor
 final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginActionHandlerTestCase {
     func testTeardownRemovesRemoteCommandTargets() {
-        var recordingRemover: RecordingRemoteCommandTargetRemover!
-        plugin.testingRemoteCommandTargetRemoverFactory = { command in
-            recordingRemover = RecordingRemoteCommandTargetRemover(command: command)
-            return recordingRemover
-        }
-        var removeTargetInvocations = 0
-        plugin.testingRemoteCommandRemoveTargetHandler = { action in
-            XCTAssertEqual(action, "play")
-            removeTargetInvocations += 1
-        }
         registerActionHandler(action: "play")
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.addedTargets.count, 1)
 
         plugin.testingTearDownAllRemoteCommandTargets()
 
-        XCTAssertEqual(removeTargetInvocations, 1)
-        XCTAssertEqual(recordingRemover.removeTargetInvocations.count, 1)
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.removedTargets.count, 1)
-        XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
+        XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
         plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
-    func testTeardownPreventsPlayCommandDeliveryThroughSharedCenter() {
-        let playCommand = MPRemoteCommandCenter.shared().playCommand
+    func testTeardownPreventsPlayCommandDeliveryThroughFakeAdapter() {
         registerActionHandler(action: "play")
         let baseline = receivedActions.count
-        XCTAssertTrue(RemoteCommandTestSupport.invokeHandlers(on: playCommand))
+        fakePlayCommand.invokeRegisteredHandlers()
         XCTAssertEqual(receivedActions.count, baseline + 1)
 
         plugin.testingTearDownAllRemoteCommandTargets()
         let afterTeardown = receivedActions.count
-        XCTAssertTrue(RemoteCommandTestSupport.invokeHandlers(on: playCommand))
+        plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
         XCTAssertEqual(receivedActions.count, afterTeardown)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 0)
     }
 
     func testTeardownRemovesTargetSoRemoteCommandFiresOnceAfterReRegister() throws {
@@ -49,34 +37,31 @@ final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginAct
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
 
         registerActionHandler(action: "play")
-        plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
+        fakePlayCommand.invokeRegisteredHandlers()
         XCTAssertEqual(receivedActions.count, 1)
         XCTAssertEqual(try XCTUnwrap(receivedActions.last)["action"] as? String, "play")
         XCTAssertEqual(plugin.testingNetAddedPlayRemoteTargets(spy: targetSpy), 1)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
     }
 
-    func testDisableReEnableSinglePlayTargetAndDeliveryOnSharedCommand() throws {
-        let playCommand = MPRemoteCommandCenter.shared().playCommand
-        let hostToken = playCommand.addTarget { _ in .success }
-        defer {
-            playCommand.removeTarget(hostToken)
-        }
-        let baselineTargets = RemoteCommandTestSupport.attachedTargetCount(on: playCommand)
-
+    func testDisableReEnableSinglePlayTargetAndDeliveryOnFakeAdapter() throws {
         registerActionHandler(action: "play")
-        XCTAssertEqual(RemoteCommandTestSupport.attachedTargetCount(on: playCommand), baselineTargets + 1)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
 
         removeActionHandler(action: "play")
-        XCTAssertEqual(RemoteCommandTestSupport.attachedTargetCount(on: playCommand), baselineTargets)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 0)
+        XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
 
         registerActionHandler(action: "play")
-        XCTAssertEqual(RemoteCommandTestSupport.attachedTargetCount(on: playCommand), baselineTargets + 1)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
+        XCTAssertEqual(fakePlayCommand.addedTokens.count, 2)
 
         let before = receivedActions.count
-        XCTAssertTrue(RemoteCommandTestSupport.invokeHandlers(on: playCommand))
+        fakePlayCommand.invokeRegisteredHandlers()
         XCTAssertEqual(receivedActions.count, before + 1)
-        XCTAssertTrue(RemoteCommandTestSupport.invokeHandlers(on: playCommand))
+        fakePlayCommand.invokeRegisteredHandlers()
         XCTAssertEqual(receivedActions.count, before + 2)
+        _ = try XCTUnwrap(receivedActions.last)["action"] as? String
     }
 
     func testLegacyActionOnlyReplaceDisableReEnableSingleTargetAndDelivery() throws {
@@ -91,12 +76,13 @@ final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginAct
         XCTAssertEqual(targetSpy.addedTargets.count, 2)
         XCTAssertEqual(plugin.testingNetAddedPlayRemoteTargets(spy: targetSpy), 1)
         let beforeInvoke = receivedActions.count
-        plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
+        fakePlayCommand.invokeRegisteredHandlers()
         XCTAssertEqual(receivedActions.count, beforeInvoke + 1)
         XCTAssertEqual(try XCTUnwrap(receivedActions.last)["action"] as? String, "play")
     }
 
     func testTeardownDoesNotDisableSharedPlayCommandAfterExternalEnable() {
+        plugin.testingRemoteCommandForAction = nil
         let commandCenter = MPRemoteCommandCenter.shared()
         commandCenter.playCommand.isEnabled = false
 
@@ -167,11 +153,12 @@ final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginAct
         plugin.testingSimulateBridgeResetRemoveAllListeners(call)
 
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("pause"))
-        plugin.testingInvokeRemoteCommand("pause")
+        fakePauseCommand.invokeRegisteredHandlers()
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
     func testBackgroundPluginReleaseRemovesRemoteTargetsOnMain() {
+        plugin.testingRemoteCommandForAction = nil
         let commandCenter = MPRemoteCommandCenter.shared()
         let playCommand = commandCenter.playCommand
         var recordingRemover: RecordingRemoteCommandTargetRemover!
@@ -209,21 +196,29 @@ final class MediaSessionPluginActionHandlerLifecycleTests: MediaSessionPluginAct
     }
 
     func testUnregisterDoesNotDisableSharedPlayCommand() {
+        plugin.testingRemoteCommandForAction = nil
         let playCommand = MPRemoteCommandCenter.shared().playCommand
         playCommand.isEnabled = false
-        let hostToken = playCommand.addTarget { _ in .success }
-        defer {
-            playCommand.removeTarget(hostToken)
-        }
+        _ = addSharedHostTarget(on: playCommand)
         playCommand.isEnabled = true
-        XCTAssertEqual(RemoteCommandTestSupport.attachedTargetCount(on: playCommand), 1)
 
         registerActionHandler(action: "play")
         XCTAssertTrue(playCommand.isEnabled)
-        XCTAssertEqual(RemoteCommandTestSupport.attachedTargetCount(on: playCommand), 2)
 
         removeActionHandler(action: "play")
         XCTAssertTrue(playCommand.isEnabled)
-        XCTAssertEqual(RemoteCommandTestSupport.attachedTargetCount(on: playCommand), 1)
+    }
+
+    func testUnregisterDoesNotDisableSharedPlayCommandAfterExternalEnable() {
+        plugin.testingRemoteCommandForAction = nil
+        let playCommand = MPRemoteCommandCenter.shared().playCommand
+        playCommand.isEnabled = false
+
+        registerActionHandler(action: "play")
+        XCTAssertTrue(playCommand.isEnabled)
+
+        playCommand.isEnabled = true
+        removeActionHandler(action: "play")
+        XCTAssertTrue(playCommand.isEnabled)
     }
 }

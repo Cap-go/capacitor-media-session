@@ -9,6 +9,6 @@ export function runIosSetActionHandlerTurn<T>(work: () => Promise<T>): Promise<T
   return run;
 }
 
-export function resetIosSetActionHandlerTurnForTesting(): void {
+export function clearIosSetActionHandlerTurn(): void {
   iosSetActionHandlerTurn = Promise.resolve();
 }

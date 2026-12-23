@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   nativeMediaSessionPluginIsLinked,
   nativeMediaSessionSupportsActionHandlerEnabled,
-  resetNativeMediaSessionCapabilityCacheForTesting,
+  clearNativeMediaSessionCapabilityCache,
 } from './native-media-session-capabilities';
 import type { PluginHeader } from './native-plugin-headers';
 
@@ -28,7 +28,7 @@ function withPluginHeaders(headers: PluginHeader[] | undefined, platform: string
     cap.getPlatform = previous.getPlatform;
     cap.isNativePlatform = previous.isNativePlatform;
     cap.PluginHeaders = previous.headers;
-    resetNativeMediaSessionCapabilityCacheForTesting();
+    clearNativeMediaSessionCapabilityCache();
   }
 }
 
@@ -56,7 +56,7 @@ async function withPluginHeadersAsync(
     cap.getPlatform = previous.getPlatform;
     cap.isNativePlatform = previous.isNativePlatform;
     cap.PluginHeaders = previous.headers;
-    resetNativeMediaSessionCapabilityCacheForTesting();
+    clearNativeMediaSessionCapabilityCache();
   }
 }
 
@@ -98,7 +98,7 @@ describe('native-media-session-capabilities', () => {
       }));
       expect(supports).toBe(true);
     });
-    resetNativeMediaSessionCapabilityCacheForTesting();
+    clearNativeMediaSessionCapabilityCache();
     await withPluginHeadersAsync([{ name: 'MediaSession', methods: [] }], 'ios', async () => {
       const supports = await nativeMediaSessionSupportsActionHandlerEnabled(async () => ({
         orphanMediaButtonGuardCount: 0,

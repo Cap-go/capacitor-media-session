@@ -7,7 +7,7 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
     func testInitialRegistrationDeliversViaSharedPlayCommand() throws {
         registerActionHandler(action: "play")
         XCTAssertEqual(receivedActions.count, 0)
-        XCTAssertTrue(RemoteCommandTestSupport.invokeHandlers(on: MPRemoteCommandCenter.shared().playCommand))
+        fakePlayCommand.invokeRegisteredHandlers()
         XCTAssertEqual(receivedActions.count, 1)
         XCTAssertEqual(try XCTUnwrap(receivedActions.last)["action"] as? String, "play")
     }
@@ -18,8 +18,8 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("pause"))
 
-        plugin.testingInvokeRemoteCommand("play")
-        plugin.testingInvokeRemoteCommand("pause")
+        fakePlayCommand.invokeRegisteredHandlers()
+        fakePauseCommand.invokeRegisteredHandlers()
 
         XCTAssertEqual(receivedActions.count, 2)
         XCTAssertEqual(try XCTUnwrap(receivedActions.first)["action"] as? String, "play")
@@ -38,7 +38,7 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         XCTAssertEqual(targetSpy.removedTargets.count, 0)
         XCTAssertEqual(plugin.testingNetAddedPlayRemoteTargets(spy: targetSpy), 1)
 
-        plugin.testingInvokePlayRemoteCommandViaProductionEmitters()
+        fakePlayCommand.invokeRegisteredHandlers()
 
         XCTAssertEqual(afterFirstRegistration, 0)
         XCTAssertEqual(receivedActions.count, 1)
@@ -46,6 +46,7 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
     }
 
     func testDisableWithoutRegistrationDoesNotDisablePlayCommand() {
+        plugin.testingRemoteCommandForAction = nil
         let commandCenter = MPRemoteCommandCenter.shared()
         commandCenter.playCommand.isEnabled = true
 
@@ -63,9 +64,9 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         XCTAssertFalse(plugin.testingHasRegisteredRemoteTarget("play"))
         XCTAssertEqual(targetSpy.removedTargets.count, 1)
         XCTAssertEqual(targetSpy.removedTargets.last?.action, "play")
+        XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
 
         plugin.testingInvokeRemoteCommand("play")
-
         XCTAssertTrue(receivedActions.isEmpty)
     }
 
@@ -87,5 +88,13 @@ final class MediaSessionPluginActionHandlerTests: MediaSessionPluginActionHandle
         drainMainQueue()
         XCTAssertTrue(didReject)
         XCTAssertFalse(didResolve)
+    }
+
+    func testUnregisterRemovesPluginFakeTargetToken() {
+        registerActionHandler(action: "play")
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 1)
+        removeActionHandler(action: "play")
+        XCTAssertEqual(fakePlayCommand.removedTokens.count, 1)
+        XCTAssertEqual(fakePlayCommand.liveHandlerCount, 0)
     }
 }

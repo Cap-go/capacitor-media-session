@@ -2,6 +2,7 @@ package com.capgo.mediasession;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import com.getcapacitor.JSObject;
 import org.junit.Test;
@@ -48,5 +49,25 @@ public class MediaSessionPluginActionCallbackTest {
         plugin.actionCallback("pause", new JSObject());
 
         assertEquals(0, plugin.getActionHandlerNotificationCount());
+    }
+
+    @Test
+    public void actionCallback_usesCallbackPathWhenListenerRegisteredForAnotherAction() {
+        NotifyingMediaSessionPlugin plugin = new NotifyingMediaSessionPlugin();
+
+        JSObject pauseEnable = new JSObject();
+        pauseEnable.put("action", "pause");
+        pauseEnable.put("enabled", true);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(pauseEnable));
+
+        JSObject playEnable = new JSObject();
+        playEnable.put("action", "play");
+        playEnable.put("enabled", true);
+        plugin.setActionHandler(MediaSessionPluginTestCalls.callbackActionCall("cb-play", playEnable));
+
+        plugin.actionCallback("play", new JSObject());
+
+        assertEquals(0, plugin.getActionHandlerNotificationCount());
+        assertTrue(plugin.hasActionHandler("play"));
     }
 }

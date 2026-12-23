@@ -5,7 +5,7 @@ const legacyIosNativeRegisteredActions = new Set<MediaSessionAction>();
 /** Native remote target is currently attached (cleared on legacy disable). */
 const legacyIosNativeTargetActive = new Set<MediaSessionAction>();
 
-export function resetLegacyIosNativeRegistrationForTesting(): void {
+export function clearLegacyIosNativeRegistrationState(): void {
   legacyIosNativeRegisteredActions.clear();
   legacyIosNativeTargetActive.clear();
 }

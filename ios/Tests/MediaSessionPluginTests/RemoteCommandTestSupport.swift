@@ -2,53 +2,54 @@ import MediaPlayer
 import XCTest
 @testable import MediaSessionPlugin
 
-final class RecordingRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
-    private let production: MPRemoteCommandTargetRemover
-    private(set) var removeTargetInvocations: [Any] = []
+final class FakeRemoteCommand: RemoteCommandRegistering {
+    var isEnabled: Bool = true
+    private var handlers: [AnyHashable: (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus] = [:]
+    private(set) var addedTokens: [Any] = []
+    private(set) var removedTokens: [Any] = []
 
-    init(command: MPRemoteCommand) {
-        production = MPRemoteCommandTargetRemover(command: command)
+    func addTarget(handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) -> Any {
+        let token = UUID()
+        handlers[AnyHashable(token)] = handler
+        addedTokens.append(token)
+        return token
     }
 
     func removeTarget(_ token: Any) {
-        production.removeTarget(token)
-        removeTargetInvocations.append(token)
+        handlers.removeValue(forKey: AnyHashable(token))
+        removedTokens.append(token)
+    }
+
+    func invokeRegisteredHandlers(file: StaticString = #filePath, line: UInt = #line) {
+        guard isEnabled else {
+            XCTFail("FakeRemoteCommand.isEnabled is false", file: file, line: line)
+            return
+        }
+        guard !handlers.isEmpty else {
+            XCTFail("FakeRemoteCommand has no registered handlers to invoke", file: file, line: line)
+            return
+        }
+        let event = unsafeBitCast(NSObject(), to: MPRemoteCommandEvent.self)
+        for handler in handlers.values {
+            _ = handler(event)
+        }
+    }
+
+    var liveHandlerCount: Int {
+        handlers.count
     }
 }
 
-enum RemoteCommandTestSupport {
-    static func attachedTargetCount(on command: MPRemoteCommand) -> Int {
-        (command.value(forKey: "targets") as? [Any])?.count ?? -1
+final class RecordingRemoteCommandTargetRemover: RemoteCommandTargetRemoving {
+    private let command: MPRemoteCommand
+    private(set) var removeTargetInvocations: [Any] = []
+
+    init(command: MPRemoteCommand) {
+        self.command = command
     }
 
-    @discardableResult
-    static func invokeHandlers(on command: MPRemoteCommand, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        guard command.isEnabled else {
-            XCTFail("MPRemoteCommand.isEnabled is false; cannot invoke handlers", file: file, line: line)
-            return false
-        }
-        let dummyEvent = NSObject()
-        let commandSelectors = ["invokeCommandWithEvent:", "invokeWithEvent:"]
-        for name in commandSelectors {
-            let selector = NSSelectorFromString(name)
-            if command.responds(to: selector) {
-                _ = command.perform(selector, with: dummyEvent)
-                return true
-            }
-        }
-        if let targets = command.value(forKey: "targets") as? [NSObject] {
-            let targetSelectors = ["invokeWithEvent:", "performWithEvent:", "invokeCommandWithEvent:"]
-            for target in targets {
-                for name in targetSelectors {
-                    let selector = NSSelectorFromString(name)
-                    if target.responds(to: selector) {
-                        _ = target.perform(selector, with: dummyEvent)
-                        return true
-                    }
-                }
-            }
-        }
-        XCTFail("No invocable MPRemoteCommand handler entry point on this runtime", file: file, line: line)
-        return false
+    func removeTarget(_ token: Any) {
+        command.removeTarget(token)
+        removeTargetInvocations.append(token)
     }
 }

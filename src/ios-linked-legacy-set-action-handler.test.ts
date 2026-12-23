@@ -1,13 +1,17 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 
-import { clearBridgeActionHandlers, peekBridgeActionHandler } from './action-handler-bridge';
-import { legacyIosNativeTargetIsActive, resetLegacyIosNativeRegistrationForTesting } from './ios-legacy-action-handler';
+import { peekBridgeActionHandler } from './action-handler-bridge';
+import { legacyIosNativeTargetIsActive } from './ios-legacy-action-handler';
 import { applyIosLinkedLegacySetActionHandler } from './ios-linked-legacy-set-action-handler';
+import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 describe('applyIosLinkedLegacySetActionHandler', () => {
+  afterEach(() => {
+    resetSharedMediaSessionModuleState();
+  });
+
   test('handler replacement updates bridge without duplicate native registration', async () => {
-    resetLegacyIosNativeRegistrationForTesting();
-    clearBridgeActionHandlers();
+    resetSharedMediaSessionModuleState();
     const nativeCalls: object[] = [];
     const native = async (options: object) => {
       nativeCalls.push(options);
@@ -23,8 +27,7 @@ describe('applyIosLinkedLegacySetActionHandler', () => {
   });
 
   test('disable toggles JS only; re-enable does not register native again', async () => {
-    resetLegacyIosNativeRegistrationForTesting();
-    clearBridgeActionHandlers();
+    resetSharedMediaSessionModuleState();
     const nativeCalls: object[] = [];
     const native = async (options: object) => {
       nativeCalls.push(options);

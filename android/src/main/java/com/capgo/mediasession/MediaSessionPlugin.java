@@ -362,13 +362,24 @@ public class MediaSessionPlugin extends Plugin {
         }
     }
 
-    @Override
-    public void removeAllListeners() {
+    private void clearAllActionHandlerState() {
         actionHandlers.clear();
         for (PluginCall callback : callbackActionHandlers.values()) {
             callback.release(getBridge());
         }
         callbackActionHandlers.clear();
+    }
+
+    @Override
+    public void removeAllListeners(PluginCall call) {
+        clearAllActionHandlerState();
+        super.removeAllListeners(call);
+        updateServiceActionsIfNeeded();
+    }
+
+    @Override
+    public void removeAllListeners() {
+        clearAllActionHandlerState();
         super.removeAllListeners();
         updateServiceActionsIfNeeded();
     }
@@ -387,16 +398,16 @@ public class MediaSessionPlugin extends Plugin {
             return;
         }
         data.put("action", action);
+        PluginCall callback = callbackActionHandlers.get(action);
+        if (callback != null && !PluginCall.CALLBACK_ID_DANGLING.equals(callback.getCallbackId())) {
+            callback.resolve(data);
+            return;
+        }
         if (hasListeners("actionHandler")) {
             notifyListeners("actionHandler", data);
             return;
         }
-        PluginCall callback = callbackActionHandlers.get(action);
-        if (callback != null && !PluginCall.CALLBACK_ID_DANGLING.equals(callback.getCallbackId())) {
-            callback.resolve(data);
-        } else {
-            Log.d(TAG, "No delivery path for action " + action);
-        }
+        Log.d(TAG, "No delivery path for action " + action);
     }
 
     @PluginMethod

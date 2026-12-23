@@ -17,7 +17,7 @@ export function nativeMediaSessionPluginIsLinked(): boolean {
 
 let cachedSupportsActionHandlerEnabled: boolean | undefined;
 
-export function resetNativeMediaSessionCapabilityCacheForTesting(): void {
+export function clearNativeMediaSessionCapabilityCache(): void {
   cachedSupportsActionHandlerEnabled = undefined;
 }
 

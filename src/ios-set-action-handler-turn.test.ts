@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 
-import { resetIosSetActionHandlerTurnForTesting, runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
+import { runIosSetActionHandlerTurn } from './ios-set-action-handler-turn';
+import { resetSharedMediaSessionModuleState } from './test-support/resets';
 
 describe('ios-set-action-handler-turn', () => {
+  afterEach(() => {
+    resetSharedMediaSessionModuleState();
+  });
+
   test('serializes concurrent setActionHandler turns', async () => {
-    resetIosSetActionHandlerTurnForTesting();
+    resetSharedMediaSessionModuleState();
     const order: number[] = [];
     let releaseFirst!: () => void;
     const firstBlocked = new Promise<void>((resolve) => {
