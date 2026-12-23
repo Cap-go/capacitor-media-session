@@ -17,15 +17,15 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getDiagnosticState", returnType: CAPPluginReturnPromise)
     ]
 
-    fileprivate(set) var nowPlayingInfo: [String: Any] = [:]
-    fileprivate(set) var actionTargetTokens: [String: Any] = [:]
-    fileprivate(set) var registeredActionEmitters: [String: () -> Void] = [:]
-    fileprivate(set) var metadataRequestGeneration: UInt64 = 0
-    fileprivate(set) var remoteCommandConfigurationGeneration: UInt64 = 0
+    var nowPlayingInfo: [String: Any] = [:]
+    var actionTargetTokens: [String: Any] = [:]
+    var registeredActionEmitters: [String: () -> Void] = [:]
+    var metadataRequestGeneration: UInt64 = 0
+    var remoteCommandConfigurationGeneration: UInt64 = 0
 
     internal var testingRemoteCommandRemoveTargetHandler: ((String) -> Void)?
     internal var testingRemoteCommandRemoveTargetImpl: ((MPRemoteCommand, Any) -> Void)?
-    internal private(set) var testingRecordedProductionRemoveTargetCount: Int = 0
+    internal var testingRecordedProductionRemoveTargetCount: Int = 0
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
     internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
 
