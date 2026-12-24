@@ -147,6 +147,21 @@ test('creates and boots a compatible iPhone on the newest available iOS runtime'
   ]);
 });
 
+test('falls back to the newest runtime with a compatible iPhone', async () => {
+  const older = { ...runtime, identifier: 'SimRuntime.iOS-26-9', version: '26.9' };
+  const { calls, run } = mockSimctl({
+    runtimes: [{ ...runtime, identifier: 'SimRuntime.iOS-16', version: '16' }, runtime, older],
+    devicetypes: [{ ...phone, maxRuntimeVersionString: '26.9' }],
+  });
+  assert.equal(await withIosTestDestination((destination) => destination, run), newDestination);
+  assert.deepEqual(calls[2], [
+    'create',
+    'MediaSession Tests (temporary) ' + process.pid,
+    phone.identifier,
+    older.identifier,
+  ]);
+});
+
 test('reports a missing iOS runtime before creating a device', async () => {
   const { calls, run } = mockSimctl({ runtimes: [], devicetypes: [phone] });
   await assert.rejects(
@@ -200,6 +215,54 @@ for (const failure of ['timeout', 'empty output']) {
   });
 }
 
+test('recovers a simulator that appears after the first post-cancellation listing', async () => {
+  const name = 'MediaSession Tests (temporary) ' + process.pid;
+  const old = { name, udid: 'pre-existing' };
+  const devices = { [runtime.identifier]: [old, { name: name + '0', udid: 'other-run' }] };
+  const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone], devices }, devices);
+  const interruption = new AbortController();
+  await assert.rejects(
+    withIosTestDestination(
+      assert.fail,
+      (...args) => {
+        if (args[0] === 'create') {
+          interruption.abort();
+          interruption.signal.throwIfAborted();
+        }
+        const output = run(...args);
+        if (args.join(' ') === 'list devices -j') devices[runtime.identifier].push({ name, udid: newId });
+        return output;
+      },
+      interruption.signal,
+    ),
+    (error) => error === interruption.signal.reason,
+  );
+  assert.deepEqual(calls.slice(2), [
+    ['list', 'devices', '-j'],
+    ['list', 'devices', '-j'],
+    ['delete', newId],
+  ]);
+});
+
+test('preserves the create error when deleting the recovered simulator fails', async (t) => {
+  const devices = { [runtime.identifier]: [] };
+  const { run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone], devices }, devices);
+  const createError = new Error('create timed out');
+  const log = t.mock.method(console, 'error', () => {});
+  await assert.rejects(
+    withIosTestDestination(assert.fail, (...args) => {
+      if (args[0] === 'create') {
+        devices[runtime.identifier].push({ name: args[1], udid: newId });
+        throw createError;
+      }
+      if (args[0] === 'delete') throw new Error('delete failed');
+      return run(...args);
+    }),
+    (error) => error === createError,
+  );
+  assert.match(log.mock.calls[0].arguments.join(' '), /delete failed/);
+});
+
 test('reports the original create error and temporary name if recovery listing fails', async (t) => {
   const { run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
   const createError = new Error('create timed out');
@@ -231,7 +294,7 @@ test('deletes the created device even if boot fails', async () => {
 
 const testCommand = `test -scheme CapgoCapacitorMediaSession -destination ${newDestination} -parallel-testing-enabled NO`;
 
-function interruptedRun({ command, signal, stall = false }, afterCreate) {
+function interruptedRun({ command, signal, stall = false, group = false }, afterCreate) {
   const dir = mkdtempSync(join(tmpdir(), 'media-session-interrupt-'));
   try {
     writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$@" >> commands\n', { mode: 0o700 });
@@ -241,7 +304,7 @@ function interruptedRun({ command, signal, stall = false }, afterCreate) {
 echo "$2" >> commands
 case "$*" in
   "simctl ${command} "*)
-    kill -${signal} "$PPID"
+    kill -${signal} "${group ? '-' : ''}$PPID"
     ${stall ? 'read -r line' : ''}
     ;;
   "simctl list devices -j")
@@ -256,6 +319,7 @@ if [ "$2" = delete ]; then echo "deleted $3" >> commands; fi
     );
     const result = spawnSync(process.execPath, [fileURLToPath(script)], {
       cwd: dir,
+      detached: group,
       env: { ...process.env, PATH: dir },
       encoding: 'utf8',
       timeout: 5000,
@@ -298,6 +362,30 @@ test('SIGINT during shutdown fails the command after successful XCTest and clean
 
 test('SIGTERM during delete fails the command and lets deletion finish', () => {
   interruptedRun({ command: 'delete', signal: 'TERM' }, ['boot', testCommand, 'shutdown']);
+});
+
+test('SIGINT to the entire foreground process group lets deletion finish', () => {
+  interruptedRun({ command: 'delete', signal: 'INT', group: true }, ['boot', testCommand, 'shutdown']);
+});
+
+test('preserves the XCTest error and deletes the simulator when shutdown also fails', async (t) => {
+  const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
+  const testError = new Error('XCTest failed');
+  const log = t.mock.method(console, 'error', () => {});
+  await assert.rejects(
+    withIosTestDestination(
+      () => {
+        throw testError;
+      },
+      (...args) => {
+        if (args[0] === 'shutdown') throw new Error('shutdown failed');
+        return run(...args);
+      },
+    ),
+    (error) => error === testError,
+  );
+  assert.match(log.mock.calls[0].arguments.join(' '), /shutdown failed/);
+  assert.deepEqual(calls.at(-1), ['delete', newId]);
 });
 
 test('waits for XCTest and cleans up after a failed run', async () => {

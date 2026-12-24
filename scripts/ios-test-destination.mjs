@@ -2,6 +2,8 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -13,6 +15,40 @@ const executeFile = promisify(execFile);
 export function createSimctl(execute = async (...args) => (await executeFile(...args)).stdout, signal) {
   return async (...args) =>
     (await execute('xcrun', ['simctl', ...args], { ...deadline, encoding: 'utf8', signal })).trim();
+}
+
+async function cleanupSimctl(args, timeout = deadline.timeout) {
+  // execFile doesn't forward detached. Keep cleanup outside the terminal's process group.
+  const child = spawn('xcrun', ['simctl', ...args], {
+    ...deadline,
+    timeout,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const [[code, signal], stdout, stderr] = await Promise.all([
+    once(child, 'close'),
+    text(child.stdout),
+    text(child.stderr),
+  ]);
+  if (code !== 0) throw new Error(`xcrun simctl ${args.join(' ')} failed (${signal ?? code}): ${stderr.trim()}`);
+  return stdout;
+}
+
+async function recoverDevice(cleanup, runtimeId, name, before) {
+  // CoreSimulator can finish creation after the simctl client is cancelled.
+  const end = performance.now() + 2_000;
+  const interval = 100;
+  while (true) {
+    const remaining = Math.ceil(end - performance.now());
+    if (remaining <= 0) return;
+    const { devices = {} } = JSON.parse(await cleanup(['list', 'devices', '-j'], remaining));
+    const device = devices[runtimeId]?.find(
+      (entry) => entry.name === name && !before[runtimeId]?.some((old) => old.udid === entry.udid),
+    );
+    if (device?.udid) return device.udid;
+    if (performance.now() + interval >= end) return;
+    await delay(interval);
+  }
 }
 
 function compareVersions(left, right) {
@@ -64,7 +100,7 @@ async function reserveDevice(udid) {
 
 export async function withIosTestDestination(use, run, interruption) {
   const provision = run ?? createSimctl(undefined, interruption);
-  const cleanup = run ?? createSimctl();
+  const cleanup = run ? (args) => run(...args) : cleanupSimctl;
   const { devices = {} } = JSON.parse(await provision('list', 'devices', 'available', '-j'));
   interruption?.throwIfAborted();
   for (const key of Object.keys(devices).sort().reverse()) {
@@ -84,52 +120,67 @@ export async function withIosTestDestination(use, run, interruption) {
 
   const { runtimes = [], devicetypes = [], devices: before = {} } = JSON.parse(await provision('list', '-j'));
   interruption?.throwIfAborted();
-  const runtime = runtimes
-    .filter(
-      (entry) => entry.isAvailable && entry.identifier.includes('.iOS-') && parseInt(entry.version, 10) >= minimumIos,
-    )
-    .sort((a, b) => compareVersions(b.version, a.version))[0];
-  if (!runtime) throw new Error(`No available iOS simulator runtime. Install iOS ${minimumIos} or later in Xcode.`);
-
-  const phone = (runtime.supportedDeviceTypes ?? devicetypes).find(
-    (type) =>
-      type.identifier.includes('.iPhone-') &&
-      type.isAvailable !== false &&
-      (!type.minRuntimeVersionString || compareVersions(type.minRuntimeVersionString, runtime.version) <= 0) &&
-      (!type.maxRuntimeVersionString || compareVersions(type.maxRuntimeVersionString, runtime.version) >= 0),
-  );
-  if (!phone) throw new Error(`No compatible iPhone device type for iOS ${runtime.version}.`);
-
+  const { runtime, phone } = selectPhone(runtimes, devicetypes);
   const name = temporaryPrefix + process.pid;
+  const errors = [];
   let udid;
   let booted = false;
+  let result;
   try {
     udid = (await provision('create', name, phone.identifier, runtime.identifier)).trim();
     if (!udid) throw new Error('simctl create returned no simulator UDID.');
     interruption?.throwIfAborted();
     await provision('boot', udid);
     booted = true;
-    return await use(`platform=iOS Simulator,id=${udid}`);
-  } finally {
-    // An interrupted boot may have started the device before xcrun was killed.
-    const shouldShutdown = udid && (booted || interruption?.aborted);
-    if (!udid) {
-      // Creation can succeed before simctl times out or returns an empty result.
-      try {
-        const { devices: after = {} } = JSON.parse(await cleanup('list', 'devices', '-j'));
-        udid = after[runtime.identifier]?.find(
-          (entry) => entry.name === name && !before[runtime.identifier]?.some((old) => old.udid === entry.udid),
-        )?.udid;
-      } catch (error) {
-        console.error(`Could not locate "${name}" for cleanup: ${error.message}`);
-      }
-    }
+    result = await use(`platform=iOS Simulator,id=${udid}`);
+  } catch (error) {
+    errors.push(error);
+  }
+
+  // An interrupted boot may have started the device before xcrun was killed.
+  const shouldShutdown = udid && (booted || interruption?.aborted);
+  if (!udid) {
     try {
-      if (shouldShutdown) await cleanup('shutdown', udid);
-    } finally {
-      if (udid) await cleanup('delete', udid);
+      udid = await recoverDevice(cleanup, runtime.identifier, name, before);
+    } catch (error) {
+      console.error(`Could not locate "${name}" for cleanup: ${error.message}`);
     }
   }
+  if (udid) {
+    for (const command of shouldShutdown ? ['shutdown', 'delete'] : ['delete']) {
+      try {
+        await cleanup([command, udid]);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  }
+  for (const error of errors.slice(1)) console.error(`Simulator cleanup failed: ${error.message}`);
+  if (errors.length) throw errors[0];
+  return result;
+}
+
+function selectPhone(runtimes, devicetypes) {
+  const eligible = runtimes
+    .filter(
+      (entry) => entry.isAvailable && entry.identifier.includes('.iOS-') && parseInt(entry.version, 10) >= minimumIos,
+    )
+    .sort((a, b) => compareVersions(b.version, a.version));
+  if (!eligible.length) {
+    throw new Error(`No available iOS simulator runtime. Install iOS ${minimumIos} or later in Xcode.`);
+  }
+
+  for (const runtime of eligible) {
+    const phone = (runtime.supportedDeviceTypes ?? devicetypes).find(
+      (type) =>
+        type.identifier.includes('.iPhone-') &&
+        type.isAvailable !== false &&
+        (!type.minRuntimeVersionString || compareVersions(type.minRuntimeVersionString, runtime.version) <= 0) &&
+        (!type.maxRuntimeVersionString || compareVersions(type.maxRuntimeVersionString, runtime.version) >= 0),
+    );
+    if (phone) return { runtime, phone };
+  }
+  throw new Error(`No compatible iPhone device type for iOS ${eligible.map((entry) => entry.version).join(', ')}.`);
 }
 
 export async function runTests(destination, interruption, launch = spawn) {
