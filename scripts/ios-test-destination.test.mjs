@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import test from 'node:test';
 
-import { withIosTestDestination } from './ios-test-destination.mjs';
+import { runTests, withIosTestDestination } from './ios-test-destination.mjs';
 
 const phone = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' };
 const tablet = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro' };
@@ -110,6 +111,24 @@ test('waits for XCTest and cleans up after a failed run', async () => {
       throw new Error('test failed');
     }, run),
     /test failed/,
+  );
+  assert.deepEqual(calls.slice(-2), [
+    ['shutdown', 'new-id'],
+    ['delete', 'new-id'],
+  ]);
+});
+
+test('terminates stalled XCTest and releases the temporary simulator', { timeout: 5000 }, async () => {
+  const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
+  const launch = (command, args, options) => {
+    assert.equal(command, 'xcodebuild');
+    assert.equal(args[0], 'test');
+    assert.equal(options.timeout, 600_000);
+    return spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, timeout: 50 });
+  };
+  await assert.rejects(
+    withIosTestDestination((destination) => runTests(destination, new AbortController().signal, launch), run),
+    /xcodebuild test failed \(SIGKILL\)/,
   );
   assert.deepEqual(calls.slice(-2), [
     ['shutdown', 'new-id'],

@@ -54,13 +54,13 @@ export async function withIosTestDestination(use, run = simctl) {
   }
 }
 
-function runTests(destination, interruption) {
+export function runTests(destination, interruption, launch = spawn) {
   console.log(destination);
   return new Promise((resolve, reject) => {
-    const child = spawn(
+    const child = launch(
       'xcodebuild',
       ['test', '-scheme', 'CapgoCapacitorMediaSession', '-destination', destination, '-parallel-testing-enabled', 'NO'],
-      { stdio: 'inherit' },
+      { stdio: 'inherit', timeout: 600_000, killSignal: 'SIGKILL' },
     );
     const stop = () => child.kill('SIGTERM');
     interruption.addEventListener('abort', stop);
