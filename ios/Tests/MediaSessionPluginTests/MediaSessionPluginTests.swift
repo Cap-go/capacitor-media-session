@@ -1,15 +1,11 @@
 import XCTest
 @testable import MediaSessionPlugin
 
-class MediaSessionTests: XCTestCase {
-    func testEcho() {
-        // This is an example of a functional test case for a plugin.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-
-        let implementation = MediaSession()
-        let value = "Hello, World!"
-        let result = implementation.echo(value)
-
-        XCTAssertEqual(value, result)
+final class MediaSessionTests: XCTestCase {
+    @MainActor
+    func testPluginRegistration() {
+        let plugin = MediaSessionPlugin()
+        XCTAssertEqual(plugin.identifier, "MediaSessionPlugin")
+        XCTAssertEqual(plugin.jsName, "MediaSession")
     }
 }
