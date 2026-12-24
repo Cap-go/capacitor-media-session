@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 function simctl(...args) {
@@ -10,12 +10,17 @@ function compareVersions(left, right) {
   return normalize(left).localeCompare(normalize(right), 'en', { numeric: true });
 }
 
-export function iosTestDestination(run = simctl) {
+const temporaryPrefix = 'MediaSession Tests (temporary) ';
+
+export async function withIosTestDestination(use, run = simctl) {
   const { devices = {} } = JSON.parse(run('list', 'devices', 'available', '-j'));
   for (const key of Object.keys(devices).sort().reverse()) {
     if (!key.includes('iOS')) continue;
-    const device = devices[key].find((entry) => entry.isAvailable && typeof entry.udid === 'string' && entry.udid);
-    if (device) return `platform=iOS Simulator,id=${device.udid}`;
+    const device = devices[key].find(
+      (entry) =>
+        !entry.name?.startsWith(temporaryPrefix) && entry.isAvailable && typeof entry.udid === 'string' && entry.udid,
+    );
+    if (device) return use(`platform=iOS Simulator,id=${device.udid}`);
   }
 
   const { runtimes = [], devicetypes = [] } = JSON.parse(run('list', '-j'));
@@ -33,17 +38,53 @@ export function iosTestDestination(run = simctl) {
   );
   if (!phone) throw new Error(`No compatible iPhone device type for iOS ${runtime.version}.`);
 
-  const udid = run('create', 'MediaSession Tests', phone.identifier, runtime.identifier).trim();
+  const udid = run('create', temporaryPrefix + process.pid, phone.identifier, runtime.identifier).trim();
   if (!udid) throw new Error('simctl create returned no simulator UDID.');
-  run('boot', udid);
-  return `platform=iOS Simulator,id=${udid}`;
+  let booted = false;
+  try {
+    run('boot', udid);
+    booted = true;
+    return await use(`platform=iOS Simulator,id=${udid}`);
+  } finally {
+    try {
+      if (booted) run('shutdown', udid);
+    } finally {
+      run('delete', udid);
+    }
+  }
+}
+
+function runTests(destination, interruption) {
+  console.log(destination);
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'xcodebuild',
+      ['test', '-scheme', 'CapgoCapacitorMediaSession', '-destination', destination, '-parallel-testing-enabled', 'NO'],
+      { stdio: 'inherit' },
+    );
+    const stop = () => child.kill('SIGTERM');
+    interruption.addEventListener('abort', stop);
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      interruption.removeEventListener('abort', stop);
+      if (code === 0) resolve();
+      else reject(new Error(`xcodebuild test failed (${signal ?? code})`));
+    });
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const interruption = new AbortController();
+  const stop = () => interruption.abort();
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
   try {
-    process.stdout.write(iosTestDestination());
+    await withIosTestDestination((destination) => runTests(destination, interruption.signal));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
   }
 }

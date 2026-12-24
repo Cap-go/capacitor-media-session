@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { iosTestDestination } from './ios-test-destination.mjs';
+import { withIosTestDestination } from './ios-test-destination.mjs';
 
 const phone = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' };
 const tablet = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro' };
@@ -17,29 +17,30 @@ function mockSimctl(inventory, devices = {}) {
     calls.push(args);
     if (args[0] === 'list') return JSON.stringify(args[1] === 'devices' ? { devices } : inventory);
     if (args[0] === 'create') return 'new-id\n';
-    if (args[0] === 'boot') return '';
+    if (['boot', 'shutdown', 'delete'].includes(args[0])) return '';
     throw new Error(`Unexpected simctl command: ${args}`);
   }
   return { calls, run };
 }
 
-test('reuses the first available iOS device without creating or booting', () => {
+test('reuses the first available iOS device without creating or booting', async () => {
   const { calls, run } = mockSimctl(
     {},
     {
       'watchOS-27': [{ isAvailable: true, udid: 'watch' }],
       'iOS-25': [{ isAvailable: true, udid: 'older' }],
       'iOS-26': [
+        { isAvailable: true, name: 'MediaSession Tests (temporary) 123', udid: 'busy' },
         { isAvailable: false, udid: 'offline' },
         { isAvailable: true, udid: 'existing' },
       ],
     },
   );
-  assert.equal(iosTestDestination(run), 'platform=iOS Simulator,id=existing');
+  assert.equal(await withIosTestDestination((destination) => destination, run), 'platform=iOS Simulator,id=existing');
   assert.deepEqual(calls, [['list', 'devices', 'available', '-j']]);
 });
 
-test('creates and boots a compatible iPhone on the newest available iOS runtime', () => {
+test('creates and boots a compatible iPhone on the newest available iOS runtime', async () => {
   const { calls, run } = mockSimctl({
     runtimes: [
       { ...runtime, identifier: 'SimRuntime.iOS-26-9', version: '26.9' },
@@ -48,34 +49,70 @@ test('creates and boots a compatible iPhone on the newest available iOS runtime'
       { ...runtime, identifier: 'SimRuntime.tvOS-28', version: '28' },
     ],
   });
-  assert.equal(iosTestDestination(run), 'platform=iOS Simulator,id=new-id');
+  assert.equal(await withIosTestDestination((destination) => destination, run), 'platform=iOS Simulator,id=new-id');
   assert.deepEqual(calls, [
     ['list', 'devices', 'available', '-j'],
     ['list', '-j'],
-    ['create', 'MediaSession Tests', phone.identifier, runtime.identifier],
+    ['create', 'MediaSession Tests (temporary) ' + process.pid, phone.identifier, runtime.identifier],
     ['boot', 'new-id'],
+    ['shutdown', 'new-id'],
+    ['delete', 'new-id'],
   ]);
 });
 
-test('reports a missing iOS runtime before creating a device', () => {
+test('reports a missing iOS runtime before creating a device', async () => {
   const { calls, run } = mockSimctl({ runtimes: [], devicetypes: [phone] });
-  assert.throws(() => iosTestDestination(run), /No available iOS simulator runtime/);
+  await assert.rejects(
+    withIosTestDestination((destination) => destination, run),
+    /No available iOS simulator runtime/,
+  );
   assert.equal(calls.length, 2);
 });
 
-test('reports missing compatible iPhone types before creating a device', () => {
+test('reports missing compatible iPhone types before creating a device', async () => {
   const { calls, run } = mockSimctl({
     runtimes: [runtime],
     devicetypes: [tablet, { ...phone, isAvailable: false }, { ...phone, minRuntimeVersionString: '27.0' }],
   });
-  assert.throws(() => iosTestDestination(run), /No compatible iPhone device type for iOS 26.10/);
+  await assert.rejects(
+    withIosTestDestination((destination) => destination, run),
+    /No compatible iPhone device type for iOS 26.10/,
+  );
   assert.equal(calls.length, 2);
 });
 
-test('uses the installed device list when the runtime omits supported types', () => {
+test('uses the installed device list when the runtime omits supported types', async () => {
   const { run } = mockSimctl({
     runtimes: [runtime],
     devicetypes: [{ ...phone, minRuntimeVersionString: '26.10.0' }],
   });
-  assert.equal(iosTestDestination(run), 'platform=iOS Simulator,id=new-id');
+  assert.equal(await withIosTestDestination((destination) => destination, run), 'platform=iOS Simulator,id=new-id');
+});
+
+test('deletes the created device even if boot fails', async () => {
+  const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
+  await assert.rejects(
+    withIosTestDestination(assert.fail, (...args) => {
+      if (args[0] === 'boot') throw new Error('boot failed');
+      return run(...args);
+    }),
+    /boot failed/,
+  );
+  assert.deepEqual(calls.at(-1), ['delete', 'new-id']);
+});
+
+test('waits for XCTest and cleans up after a failed run', async () => {
+  const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
+  await assert.rejects(
+    withIosTestDestination(async () => {
+      await Promise.resolve();
+      assert.deepEqual(calls.at(-1), ['boot', 'new-id']);
+      throw new Error('test failed');
+    }, run),
+    /test failed/,
+  );
+  assert.deepEqual(calls.slice(-2), [
+    ['shutdown', 'new-id'],
+    ['delete', 'new-id'],
+  ]);
 });
