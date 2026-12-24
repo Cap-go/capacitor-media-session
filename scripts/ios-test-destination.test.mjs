@@ -215,7 +215,12 @@ for (const failure of ['timeout', 'empty output']) {
   });
 }
 
-test('recovers a simulator that appears after the first post-cancellation listing', async () => {
+test('recovers a simulator that appears after the first post-cancellation listing', () => checkLateDevice(false));
+
+test('deletes a late simulator after a transient recovery listing failure', () => checkLateDevice(true));
+
+async function checkLateDevice(failFirstListing) {
+  let firstListing = true;
   const name = 'MediaSession Tests (temporary) ' + process.pid;
   const old = { name, udid: 'pre-existing' };
   const devices = { [runtime.identifier]: [old, { name: name + '0', udid: 'other-run' }] };
@@ -230,7 +235,11 @@ test('recovers a simulator that appears after the first post-cancellation listin
           interruption.signal.throwIfAborted();
         }
         const output = run(...args);
-        if (args.join(' ') === 'list devices -j') devices[runtime.identifier].push({ name, udid: newId });
+        if (args.join(' ') === 'list devices -j' && firstListing) {
+          firstListing = false;
+          devices[runtime.identifier].push({ name, udid: newId });
+          if (failFirstListing) throw new Error('inventory unavailable');
+        }
         return output;
       },
       interruption.signal,
@@ -242,7 +251,7 @@ test('recovers a simulator that appears after the first post-cancellation listin
     ['list', 'devices', '-j'],
     ['delete', newId],
   ]);
-});
+}
 
 test('preserves the create error when deleting the recovered simulator fails', async (t) => {
   const devices = { [runtime.identifier]: [] };
@@ -267,17 +276,19 @@ test('reports the original create error and temporary name if recovery listing f
   const { run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
   const createError = new Error('create timed out');
   const log = t.mock.method(console, 'error', () => {});
+  let listings = 0;
   await assert.rejects(
     withIosTestDestination(assert.fail, (...args) => {
       if (args[0] === 'create') throw createError;
-      if (args.join(' ') === 'list devices -j') throw new Error('list failed');
+      if (args.join(' ') === 'list devices -j') throw new Error(`list failed (${++listings})`);
       return run(...args);
     }),
     (error) => error === createError,
   );
   const message = log.mock.calls[0].arguments.join(' ');
   assert.ok(message.includes('MediaSession Tests (temporary) ' + process.pid));
-  assert.match(message, /list failed/);
+  assert.ok(listings > 1);
+  assert.ok(message.endsWith(`list failed (${listings})`));
 });
 
 test('deletes the created device even if boot fails', async () => {
@@ -297,18 +308,21 @@ const testCommand = `test -scheme CapgoCapacitorMediaSession -destination ${newD
 function interruptedRun({ command, signal, stall = false, group = false }, afterCreate) {
   const dir = mkdtempSync(join(tmpdir(), 'media-session-interrupt-'));
   try {
-    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$@" >> commands\n', { mode: 0o700 });
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$PPID" > runner\necho "$@" >> commands\n', {
+      mode: 0o700,
+    });
     writeFileSync(
       join(dir, 'xcrun'),
       `#!/bin/sh
+read -r runner < runner
 echo "$2" >> commands
 case "$*" in
   "simctl ${command} "*)
-    kill -${signal} "${group ? '-' : ''}$PPID"
+    kill -${signal} "${group ? '-' : ''}$runner"
     ${stall ? 'read -r line' : ''}
     ;;
   "simctl list devices -j")
-    printf '{"devices":{"${runtime.identifier}":[{"name":"MediaSession Tests (temporary) %s","udid":"${newId}"}]}}' "$PPID"
+    printf '{"devices":{"${runtime.identifier}":[{"name":"MediaSession Tests (temporary) %s","udid":"${newId}"}]}}' "$runner"
     ;;
   "simctl list "*) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
   "simctl create "*) echo ${newId} ;;
@@ -366,6 +380,75 @@ test('SIGTERM during delete fails the command and lets deletion finish', () => {
 
 test('SIGINT to the entire foreground process group lets deletion finish', () => {
   interruptedRun({ command: 'delete', signal: 'INT', group: true }, ['boot', testCommand, 'shutdown']);
+});
+
+test('bounds hung shutdown and deletes the simulator after the runner is SIGKILLed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-orphan-'));
+  try {
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$PPID" > runner\n', { mode: 0o700 });
+    writeFileSync(
+      join(dir, 'xcrun'),
+      `#!/bin/sh
+case "$2" in
+  list) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
+  create) echo ${newId} ;;
+  shutdown)
+    echo "$$" > shutdown
+    read -r runner < runner
+    kill -KILL "$runner"
+    kill -STOP "$$"
+    ;;
+  delete) echo "deleted $3" >> commands ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    // Record the real deadlines and shorten only the hung stand-in's timer.
+    writeFileSync(
+      join(dir, 'deadline.cjs'),
+      `const children = require('node:child_process');
+const log = line => require('node:fs').appendFileSync('commands', line + '\\n');
+const spawn = children.spawn;
+children.spawn = (file, args, options) => {
+  const command = args[1];
+  if (file !== 'xcrun' || !['shutdown', 'delete'].includes(command)) return spawn(file, args, options);
+  log(command + ' ' + options.timeout + ' ' + options.killSignal);
+  const child = spawn(file, args, command === 'shutdown' ? { ...options, timeout: 250 } : options);
+  child.once('exit', (code, signal) => {
+    if (command === 'shutdown') require('node:fs').rmSync('shutdown', { force: true });
+    log(command + ' exited ' + (signal ?? code));
+  });
+  return child;
+};
+require('node:module').syncBuiltinESMExports();
+`,
+    );
+    // The supervisor inherits stderr, so spawnSync sees EOF only after cleanup exits.
+    const result = spawnSync(process.execPath, [fileURLToPath(script)], {
+      cwd: dir,
+      env: { ...process.env, PATH: dir, NODE_OPTIONS: '--require=./deadline.cjs' },
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, 'SIGKILL', result.stderr);
+    assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [
+      'shutdown 600000 SIGKILL',
+      'shutdown exited SIGKILL',
+      'delete 600000 SIGKILL',
+      `deleted ${newId}`,
+      'delete exited 0',
+    ]);
+  } finally {
+    // A broken runner may have left the stopped stand-in behind.
+    try {
+      process.kill(parseInt(readFileSync(join(dir, 'shutdown'), 'utf8'), 10), 'SIGKILL');
+    } catch (error) {
+      if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('preserves the XCTest error and deletes the simulator when shutdown also fails', async (t) => {

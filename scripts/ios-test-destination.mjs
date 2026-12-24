@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,11 +18,9 @@ export function createSimctl(execute = async (...args) => (await executeFile(...
 }
 
 async function cleanupSimctl(args, timeout = deadline.timeout) {
-  // execFile doesn't forward detached. Keep cleanup outside the terminal's process group.
   const child = spawn('xcrun', ['simctl', ...args], {
     ...deadline,
     timeout,
-    detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const [[code, signal], stdout, stderr] = await Promise.all([
@@ -38,17 +36,24 @@ async function recoverDevice(cleanup, runtimeId, name, before) {
   // CoreSimulator can finish creation after the simctl client is cancelled.
   const end = performance.now() + 2_000;
   const interval = 100;
+  let lastError;
   while (true) {
     const remaining = Math.ceil(end - performance.now());
-    if (remaining <= 0) return;
-    const { devices = {} } = JSON.parse(await cleanup(['list', 'devices', '-j'], remaining));
-    const device = devices[runtimeId]?.find(
-      (entry) => entry.name === name && !before[runtimeId]?.some((old) => old.udid === entry.udid),
-    );
-    if (device?.udid) return device.udid;
-    if (performance.now() + interval >= end) return;
+    if (remaining <= 0) break;
+    try {
+      const { devices = {} } = JSON.parse(await cleanup(['list', 'devices', '-j'], remaining));
+      const device = devices[runtimeId]?.find(
+        (entry) => entry.name === name && !before[runtimeId]?.some((old) => old.udid === entry.udid),
+      );
+      if (device?.udid) return device.udid;
+      lastError = undefined;
+    } catch (error) {
+      lastError = error;
+    }
+    if (performance.now() + interval >= end) break;
     await delay(interval);
   }
+  if (lastError) throw lastError;
 }
 
 function compareVersions(left, right) {
@@ -100,7 +105,6 @@ async function reserveDevice(udid) {
 
 export async function withIosTestDestination(use, run, interruption) {
   const provision = run ?? createSimctl(undefined, interruption);
-  const cleanup = run ? (args) => run(...args) : cleanupSimctl;
   const { devices = {} } = JSON.parse(await provision('list', 'devices', 'available', '-j'));
   interruption?.throwIfAborted();
   for (const key of Object.keys(devices).sort().reverse()) {
@@ -138,10 +142,43 @@ export async function withIosTestDestination(use, run, interruption) {
   }
 
   // An interrupted boot may have started the device before xcrun was killed.
-  const shouldShutdown = udid && (booted || interruption?.aborted);
+  const device = udid
+    ? { udid, shouldShutdown: booted || interruption?.aborted }
+    : { runtimeId: runtime.identifier, name, before };
+  try {
+    errors.push(...(run ? await cleanupDevice(device, (args) => run(...args)) : await superviseCleanup(device)));
+  } catch (error) {
+    errors.push(error);
+  }
+  for (const error of errors.slice(1)) console.error(`Simulator cleanup failed: ${error.message}`);
+  if (errors.length) throw errors[0];
+  return result;
+}
+
+async function superviseCleanup(device) {
+  // Keep the command timers and the subsequent delete alive even if the runner is killed.
+  const child = fork(new URL('./ios-simulator-cleanup.mjs', import.meta.url), {
+    detached: true,
+    execArgv: [],
+    serialization: 'advanced',
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  });
+  let errors;
+  child.once('message', (result) => {
+    errors = result;
+  });
+  const closed = once(child, 'close');
+  child.send(device);
+  const [code, signal] = await closed;
+  if (code !== 0 || !errors) throw new Error(`Simulator cleanup process failed (${signal ?? code})`);
+  return errors;
+}
+
+export async function cleanupDevice({ udid, shouldShutdown, runtimeId, name, before }, cleanup = cleanupSimctl) {
+  const errors = [];
   if (!udid) {
     try {
-      udid = await recoverDevice(cleanup, runtime.identifier, name, before);
+      udid = await recoverDevice(cleanup, runtimeId, name, before);
     } catch (error) {
       console.error(`Could not locate "${name}" for cleanup: ${error.message}`);
     }
@@ -155,9 +192,7 @@ export async function withIosTestDestination(use, run, interruption) {
       }
     }
   }
-  for (const error of errors.slice(1)) console.error(`Simulator cleanup failed: ${error.message}`);
-  if (errors.length) throw errors[0];
-  return result;
+  return errors;
 }
 
 function selectPhone(runtimes, devicetypes) {
