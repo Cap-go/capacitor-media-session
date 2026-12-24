@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import test from 'node:test';
 
-import { runTests, withIosTestDestination } from './ios-test-destination.mjs';
+import { createSimctl, runTests, withIosTestDestination } from './ios-test-destination.mjs';
 
 const phone = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' };
 const tablet = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro' };
@@ -134,4 +134,20 @@ test('terminates stalled XCTest and releases the temporary simulator', { timeout
     ['shutdown', 'new-id'],
     ['delete', 'new-id'],
   ]);
+});
+
+test('bounds every simctl command and deletes the simulator after a boot timeout', async () => {
+  const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
+  const simctl = createSimctl((command, [tool, ...args], options) => {
+    assert.equal(command, 'xcrun');
+    assert.equal(tool, 'simctl');
+    assert.equal(options.timeout, 600_000);
+    assert.equal(options.killSignal, 'SIGKILL');
+    if (args[0] === 'boot') {
+      return execFileSync(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, timeout: 50 });
+    }
+    return run(...args);
+  });
+  await assert.rejects(withIosTestDestination(assert.fail, simctl), { code: 'ETIMEDOUT' });
+  assert.deepEqual(calls.at(-1), ['delete', 'new-id']);
 });

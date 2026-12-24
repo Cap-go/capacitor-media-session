@@ -1,8 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-function simctl(...args) {
-  return execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' }).trim();
+const deadline = { timeout: 600_000, killSignal: 'SIGKILL' };
+const scheme = 'CapgoCapacitorMediaSession';
+
+export function createSimctl(execute = execFileSync) {
+  return (...args) => execute('xcrun', ['simctl', ...args], { ...deadline, encoding: 'utf8' }).trim();
 }
 
 function compareVersions(left, right) {
@@ -12,7 +15,7 @@ function compareVersions(left, right) {
 
 const temporaryPrefix = 'MediaSession Tests (temporary) ';
 
-export async function withIosTestDestination(use, run = simctl) {
+export async function withIosTestDestination(use, run = createSimctl()) {
   const { devices = {} } = JSON.parse(run('list', 'devices', 'available', '-j'));
   for (const key of Object.keys(devices).sort().reverse()) {
     if (!key.includes('iOS')) continue;
@@ -59,8 +62,8 @@ export function runTests(destination, interruption, launch = spawn) {
   return new Promise((resolve, reject) => {
     const child = launch(
       'xcodebuild',
-      ['test', '-scheme', 'CapgoCapacitorMediaSession', '-destination', destination, '-parallel-testing-enabled', 'NO'],
-      { stdio: 'inherit', timeout: 600_000, killSignal: 'SIGKILL' },
+      ['test', '-scheme', scheme, '-destination', destination, '-parallel-testing-enabled', 'NO'],
+      { ...deadline, stdio: 'inherit' },
     );
     const stop = () => child.kill('SIGTERM');
     interruption.addEventListener('abort', stop);
@@ -74,6 +77,10 @@ export function runTests(destination, interruption, launch = spawn) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  execFileSync('xcodebuild', ['-scheme', scheme, '-destination', 'generic/platform=iOS', 'build'], {
+    ...deadline,
+    stdio: 'inherit',
+  });
   const interruption = new AbortController();
   const stop = () => interruption.abort();
   process.on('SIGINT', stop);
