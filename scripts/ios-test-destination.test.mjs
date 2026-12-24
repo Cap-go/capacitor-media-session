@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 import { createSimctl, runTests, withIosTestDestination } from './ios-test-destination.mjs';
 
+const newId = `new-id-${process.pid}`;
+const newDestination = `platform=iOS Simulator,id=${newId}`;
 const phone = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-17' };
 const tablet = { identifier: 'com.apple.CoreSimulator.SimDeviceType.iPad-Pro' };
 const script = new URL('./ios-test-destination.mjs', import.meta.url);
@@ -22,7 +24,7 @@ function mockSimctl(inventory, devices = {}) {
   function run(...args) {
     calls.push(args);
     if (args[0] === 'list') return JSON.stringify(args[1] === 'devices' ? { devices } : inventory);
-    if (args[0] === 'create') return 'new-id\n';
+    if (args[0] === 'create') return `${newId}\n`;
     if (['boot', 'shutdown', 'delete'].includes(args[0])) return '';
     throw new Error(`Unexpected simctl command: ${args}`);
   }
@@ -33,16 +35,19 @@ test('reuses the first available iOS device without creating or booting', async 
   const { calls, run } = mockSimctl(
     {},
     {
-      'watchOS-27': [{ isAvailable: true, udid: 'watch' }],
-      'iOS-25': [{ isAvailable: true, udid: 'older' }],
+      'watchOS-27': [{ isAvailable: true, udid: `watch-${process.pid}` }],
+      'iOS-25': [{ isAvailable: true, udid: `older-${process.pid}` }],
       'iOS-26': [
-        { isAvailable: true, name: 'MediaSession Tests (temporary) 123', udid: 'busy' },
-        { isAvailable: false, udid: 'offline' },
-        { isAvailable: true, udid: 'existing' },
+        { isAvailable: true, name: 'MediaSession Tests (temporary) 123', udid: `busy-${process.pid}` },
+        { isAvailable: false, udid: `offline-${process.pid}` },
+        { isAvailable: true, udid: `existing-${process.pid}` },
       ],
     },
   );
-  assert.equal(await withIosTestDestination((destination) => destination, run), 'platform=iOS Simulator,id=existing');
+  assert.equal(
+    await withIosTestDestination((destination) => destination, run),
+    `platform=iOS Simulator,id=existing-${process.pid}`,
+  );
   assert.deepEqual(calls, [['list', 'devices', 'available', '-j']]);
 });
 
@@ -59,7 +64,7 @@ test('overlapping runs reserve distinct devices, fall back when busy and release
       assert.equal(outer, `platform=iOS Simulator,id=${first}`);
       await withIosTestDestination(async (inner) => {
         assert.equal(inner, `platform=iOS Simulator,id=${second}`);
-        assert.equal(await select(), 'platform=iOS Simulator,id=new-id');
+        assert.equal(await select(), newDestination);
       }, run);
       assert.equal(await select(), `platform=iOS Simulator,id=${second}`);
       throw new Error('test failed');
@@ -70,10 +75,32 @@ test('overlapping runs reserve distinct devices, fall back when busy and release
   assert.deepEqual(
     calls.filter(([cmd]) => ['shutdown', 'delete'].includes(cmd)),
     [
-      ['shutdown', 'new-id'],
-      ['delete', 'new-id'],
+      ['shutdown', newId],
+      ['delete', newId],
     ],
   );
+});
+
+test('reservations cover other processes with a different TMPDIR', async () => {
+  const udid = `shared-${process.pid}`;
+  const devices = { 'iOS-26': [{ isAvailable: true, udid }] };
+  const { run } = mockSimctl({}, devices);
+  const check = `
+    import assert from 'node:assert/strict';
+    import { withIosTestDestination } from ${JSON.stringify(script.href)};
+    await assert.rejects(withIosTestDestination(assert.fail, () => process.argv[1]), /No available iOS simulator runtime/);
+  `;
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-lock-'));
+  try {
+    await withIosTestDestination(() => {
+      execFileSync(process.execPath, ['--input-type=module', '-e', check, JSON.stringify({ devices })], {
+        env: { ...process.env, TMPDIR: dir },
+        timeout: 5000,
+      });
+    }, run);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a process exiting without cleanup does not block the next reservation', async () => {
@@ -92,9 +119,9 @@ test('a process exiting without cleanup does not block the next reservation', as
 
 test('skips devices below iOS 16 and rejects old fallback runtimes', async () => {
   const old = { ...runtime, identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-15-7', version: '15.7' };
-  const devices = { [old.identifier]: [{ isAvailable: true, udid: 'too-old' }] };
+  const devices = { [old.identifier]: [{ isAvailable: true, udid: `too-old-${process.pid}` }] };
   const { run } = mockSimctl({ runtimes: [old, runtime], devicetypes: [phone] }, devices);
-  assert.equal(await withIosTestDestination((destination) => destination, run), 'platform=iOS Simulator,id=new-id');
+  assert.equal(await withIosTestDestination((destination) => destination, run), newDestination);
   const unsupported = mockSimctl({ runtimes: [old], devicetypes: [phone] }, devices);
   await assert.rejects(withIosTestDestination(assert.fail, unsupported.run), /No available iOS simulator runtime/);
   assert.equal(unsupported.calls.length, 2);
@@ -109,14 +136,14 @@ test('creates and boots a compatible iPhone on the newest available iOS runtime'
       { ...runtime, identifier: 'SimRuntime.tvOS-28', version: '28' },
     ],
   });
-  assert.equal(await withIosTestDestination((destination) => destination, run), 'platform=iOS Simulator,id=new-id');
+  assert.equal(await withIosTestDestination((destination) => destination, run), newDestination);
   assert.deepEqual(calls, [
     ['list', 'devices', 'available', '-j'],
     ['list', '-j'],
     ['create', 'MediaSession Tests (temporary) ' + process.pid, phone.identifier, runtime.identifier],
-    ['boot', 'new-id'],
-    ['shutdown', 'new-id'],
-    ['delete', 'new-id'],
+    ['boot', newId],
+    ['shutdown', newId],
+    ['delete', newId],
   ]);
 });
 
@@ -146,19 +173,19 @@ test('uses the installed device list when the runtime omits supported types', as
     runtimes: [runtime],
     devicetypes: [{ ...phone, minRuntimeVersionString: '26.10.0' }],
   });
-  assert.equal(await withIosTestDestination((destination) => destination, run), 'platform=iOS Simulator,id=new-id');
+  assert.equal(await withIosTestDestination((destination) => destination, run), newDestination);
 });
 
 for (const failure of ['timeout', 'empty output']) {
   test(`recovers only the newly created simulator on create failure (${failure})`, async () => {
     const name = 'MediaSession Tests (temporary) ' + process.pid;
-    const old = { name, udid: 'pre-existing' };
-    const devices = { [runtime.identifier]: [old, { name: name + '0', udid: 'other-run' }] };
+    const old = { name, udid: `pre-existing-${process.pid}` };
+    const devices = { [runtime.identifier]: [old, { name: name + '0', udid: `other-run-${process.pid}` }] };
     const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone], devices }, devices);
     const partial = (...args) => {
       if (args[0] !== 'create') return run(...args);
       assert.equal(args[1], name);
-      devices[runtime.identifier].push({ name, udid: 'partial' });
+      devices[runtime.identifier].push({ name, udid: `partial-${process.pid}` });
       if (failure === 'timeout') throw Object.assign(new Error('create timed out'), { stdout: '' });
       return '  ';
     };
@@ -168,10 +195,27 @@ for (const failure of ['timeout', 'empty output']) {
     );
     assert.deepEqual(
       calls.filter(([cmd]) => cmd === 'delete'),
-      [['delete', 'partial']],
+      [['delete', `partial-${process.pid}`]],
     );
   });
 }
+
+test('reports the original create error and temporary name if recovery listing fails', async (t) => {
+  const { run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
+  const createError = new Error('create timed out');
+  const log = t.mock.method(console, 'error', () => {});
+  await assert.rejects(
+    withIosTestDestination(assert.fail, (...args) => {
+      if (args[0] === 'create') throw createError;
+      if (args.join(' ') === 'list devices -j') throw new Error('list failed');
+      return run(...args);
+    }),
+    (error) => error === createError,
+  );
+  const message = log.mock.calls[0].arguments.join(' ');
+  assert.ok(message.includes('MediaSession Tests (temporary) ' + process.pid));
+  assert.match(message, /list failed/);
+});
 
 test('deletes the created device even if boot fails', async () => {
   const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
@@ -182,10 +226,12 @@ test('deletes the created device even if boot fails', async () => {
     }),
     /boot failed/,
   );
-  assert.deepEqual(calls.at(-1), ['delete', 'new-id']);
+  assert.deepEqual(calls.at(-1), ['delete', newId]);
 });
 
-test('SIGTERM during simulator boot cleans up without launching XCTest', () => {
+const testCommand = `test -scheme CapgoCapacitorMediaSession -destination ${newDestination} -parallel-testing-enabled NO`;
+
+function interruptedRun({ command, signal, stall = false }, afterCreate) {
   const dir = mkdtempSync(join(tmpdir(), 'media-session-interrupt-'));
   try {
     writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$@" >> commands\n', { mode: 0o700 });
@@ -193,11 +239,18 @@ test('SIGTERM during simulator boot cleans up without launching XCTest', () => {
       join(dir, 'xcrun'),
       `#!/bin/sh
 echo "$2" >> commands
-case "$2" in
-  list) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
-  create) echo new-id ;;
-  boot) kill -TERM "$PPID" ;;
+case "$*" in
+  "simctl ${command} "*)
+    kill -${signal} "$PPID"
+    ${stall ? 'read -r line' : ''}
+    ;;
+  "simctl list devices -j")
+    printf '{"devices":{"${runtime.identifier}":[{"name":"MediaSession Tests (temporary) %s","udid":"${newId}"}]}}' "$PPID"
+    ;;
+  "simctl list "*) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
+  "simctl create "*) echo ${newId} ;;
 esac
+if [ "$2" = delete ]; then echo "deleted $3" >> commands; fi
 `,
       { mode: 0o700 },
     );
@@ -210,19 +263,41 @@ esac
     });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /aborted/i);
-    assert.doesNotMatch(result.stdout, /platform=iOS Simulator/);
+    if (afterCreate.includes(testCommand)) assert.equal(result.stdout.trim(), newDestination);
+    else assert.doesNotMatch(result.stdout, /platform=iOS Simulator/);
     assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [
       '-scheme CapgoCapacitorMediaSession -destination generic/platform=iOS build',
       'list',
       'list',
       'create',
-      'boot',
-      'shutdown',
+      ...afterCreate,
       'delete',
+      `deleted ${newId}`,
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test('SIGTERM during simulator boot cleans up without launching XCTest', () => {
+  interruptedRun({ command: 'boot', signal: 'TERM' }, ['boot', 'shutdown']);
+});
+
+test('SIGTERM cancels a stalled boot and still shuts down and deletes the simulator', () => {
+  // execFile keeps stdin open. Only cancellation or the test harness exiting can end this read.
+  interruptedRun({ command: 'boot', signal: 'TERM', stall: true }, ['boot', 'shutdown']);
+});
+
+test('SIGTERM cancels a stalled create but allows recovery listing and deletion', () => {
+  interruptedRun({ command: 'create', signal: 'TERM', stall: true }, ['list']);
+});
+
+test('SIGINT during shutdown fails the command after successful XCTest and cleanup', () => {
+  interruptedRun({ command: 'shutdown', signal: 'INT' }, ['boot', testCommand, 'shutdown']);
+});
+
+test('SIGTERM during delete fails the command and lets deletion finish', () => {
+  interruptedRun({ command: 'delete', signal: 'TERM' }, ['boot', testCommand, 'shutdown']);
 });
 
 test('waits for XCTest and cleans up after a failed run', async () => {
@@ -230,14 +305,14 @@ test('waits for XCTest and cleans up after a failed run', async () => {
   await assert.rejects(
     withIosTestDestination(async () => {
       await Promise.resolve();
-      assert.deepEqual(calls.at(-1), ['boot', 'new-id']);
+      assert.deepEqual(calls.at(-1), ['boot', newId]);
       throw new Error('test failed');
     }, run),
     /test failed/,
   );
   assert.deepEqual(calls.slice(-2), [
-    ['shutdown', 'new-id'],
-    ['delete', 'new-id'],
+    ['shutdown', newId],
+    ['delete', newId],
   ]);
 });
 
@@ -254,8 +329,8 @@ test('terminates stalled XCTest and releases the temporary simulator', { timeout
     /xcodebuild test failed \(SIGKILL\)/,
   );
   assert.deepEqual(calls.slice(-2), [
-    ['shutdown', 'new-id'],
-    ['delete', 'new-id'],
+    ['shutdown', newId],
+    ['delete', newId],
   ]);
 });
 
@@ -272,5 +347,5 @@ test('bounds every simctl command and deletes the simulator after a boot timeout
     return run(...args);
   });
   await assert.rejects(withIosTestDestination(assert.fail, simctl), { code: 'ETIMEDOUT' });
-  assert.deepEqual(calls.at(-1), ['delete', 'new-id']);
+  assert.deepEqual(calls.at(-1), ['delete', newId]);
 });

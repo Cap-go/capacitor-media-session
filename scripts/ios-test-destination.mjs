@@ -1,7 +1,6 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, constants, fstatSync, openSync, statSync, unlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -11,8 +10,9 @@ const scheme = 'CapgoCapacitorMediaSession';
 const minimumIos = 16; // Package.swift
 const executeFile = promisify(execFile);
 
-export function createSimctl(execute = async (...args) => (await executeFile(...args)).stdout) {
-  return async (...args) => (await execute('xcrun', ['simctl', ...args], { ...deadline, encoding: 'utf8' })).trim();
+export function createSimctl(execute = async (...args) => (await executeFile(...args)).stdout, signal) {
+  return async (...args) =>
+    (await execute('xcrun', ['simctl', ...args], { ...deadline, encoding: 'utf8', signal })).trim();
 }
 
 function compareVersions(left, right) {
@@ -23,10 +23,21 @@ function compareVersions(left, right) {
 const temporaryPrefix = 'MediaSession Tests (temporary) ';
 
 async function reserveDevice(udid) {
-  const path = join(tmpdir(), `media-session-${encodeURIComponent(udid)}.lock`);
+  // CoreSimulator is shared by the user even when runners have different TMPDIRs.
+  const mac = process.platform === 'darwin';
+  const directory = join(mac ? '/private/tmp' : '/tmp', `capgo-media-session-${process.getuid()}`);
+  try {
+    mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const info = lstatSync(directory);
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0) {
+    throw new Error(`Unsafe simulator lock directory: ${directory}`);
+  }
+  const path = join(directory, `${encodeURIComponent(udid)}.lock`);
   const fd = openSync(path, constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   // Lock the inherited descriptor without waiting. The kernel releases it even on SIGKILL.
-  const mac = process.platform === 'darwin';
   let reserved = false;
   try {
     const child = spawn(mac ? 'lockf' : 'flock', mac ? ['-s', '-t', '0', '3'] : ['-n', '3'], {
@@ -37,7 +48,7 @@ async function reserveDevice(udid) {
     if (code === (mac ? 75 : 1)) return;
     if (code !== 0) throw new Error(`Simulator reservation failed (${signal ?? code})`);
     // A previous owner may have unlinked the file between open and lock.
-    reserved = statSync(path, { throwIfNoEntry: false })?.ino === fstatSync(fd).ino;
+    reserved = lstatSync(path, { throwIfNoEntry: false })?.ino === fstatSync(fd).ino;
     if (!reserved) return;
   } finally {
     if (!reserved) closeSync(fd);
@@ -51,8 +62,10 @@ async function reserveDevice(udid) {
   };
 }
 
-export async function withIosTestDestination(use, run = createSimctl(), interruption) {
-  const { devices = {} } = JSON.parse(await run('list', 'devices', 'available', '-j'));
+export async function withIosTestDestination(use, run, interruption) {
+  const provision = run ?? createSimctl(undefined, interruption);
+  const cleanup = run ?? createSimctl();
+  const { devices = {} } = JSON.parse(await provision('list', 'devices', 'available', '-j'));
   interruption?.throwIfAborted();
   for (const key of Object.keys(devices).sort().reverse()) {
     const major = key.match(/(?:^|\.)iOS-(\d+)/)?.[1];
@@ -69,7 +82,7 @@ export async function withIosTestDestination(use, run = createSimctl(), interrup
     }
   }
 
-  const { runtimes = [], devicetypes = [], devices: before = {} } = JSON.parse(await run('list', '-j'));
+  const { runtimes = [], devicetypes = [], devices: before = {} } = JSON.parse(await provision('list', '-j'));
   interruption?.throwIfAborted();
   const runtime = runtimes
     .filter(
@@ -91,24 +104,30 @@ export async function withIosTestDestination(use, run = createSimctl(), interrup
   let udid;
   let booted = false;
   try {
-    udid = (await run('create', name, phone.identifier, runtime.identifier)).trim();
+    udid = (await provision('create', name, phone.identifier, runtime.identifier)).trim();
     if (!udid) throw new Error('simctl create returned no simulator UDID.');
     interruption?.throwIfAborted();
-    await run('boot', udid);
+    await provision('boot', udid);
     booted = true;
     return await use(`platform=iOS Simulator,id=${udid}`);
   } finally {
+    // An interrupted boot may have started the device before xcrun was killed.
+    const shouldShutdown = udid && (booted || interruption?.aborted);
     if (!udid) {
       // Creation can succeed before simctl times out or returns an empty result.
-      const { devices: after = {} } = JSON.parse(await run('list', 'devices', '-j'));
-      udid = after[runtime.identifier]?.find(
-        (entry) => entry.name === name && !before[runtime.identifier]?.some((old) => old.udid === entry.udid),
-      )?.udid;
+      try {
+        const { devices: after = {} } = JSON.parse(await cleanup('list', 'devices', '-j'));
+        udid = after[runtime.identifier]?.find(
+          (entry) => entry.name === name && !before[runtime.identifier]?.some((old) => old.udid === entry.udid),
+        )?.udid;
+      } catch (error) {
+        console.error(`Could not locate "${name}" for cleanup: ${error.message}`);
+      }
     }
     try {
-      if (booted) await run('shutdown', udid);
+      if (shouldShutdown) await cleanup('shutdown', udid);
     } finally {
-      if (udid) await run('delete', udid);
+      if (udid) await cleanup('delete', udid);
     }
   }
 }
@@ -145,9 +164,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     await withIosTestDestination(
       (destination) => runTests(destination, interruption.signal),
-      createSimctl(),
+      undefined,
       interruption.signal,
     );
+    interruption.signal.throwIfAborted();
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
