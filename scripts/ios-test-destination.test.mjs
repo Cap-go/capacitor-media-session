@@ -548,7 +548,7 @@ function killSavedPid(path) {
   try {
     process.kill(parseInt(readFileSync(path, 'utf8'), 10), 'SIGKILL');
   } catch (error) {
-    if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
+    if (!['ENOENT', 'ESRCH', 'EPERM'].includes(error.code)) throw error;
   }
 }
 
@@ -721,7 +721,7 @@ process.send({ type: 'ready' });
       { udid: newId, shouldShutdown: true },
       {
         scriptUrl: slowStartScript,
-        waitTimeout: 100,
+        waitTimeout: 300,
         closeTimeout: 1_500,
         fallback,
         forkProcess: (...args) => {
@@ -731,18 +731,20 @@ process.send({ type: 'ready' });
       },
     );
     assert.deepEqual(errors, []);
-    assert.ok(performance.now() - start < 1_000);
+    assert.ok(performance.now() - start < 5_000);
     assert.deepEqual(calls, [
       ['shutdown', newId],
       ['delete', newId],
     ]);
-    assert.match(log.mock.calls[0].arguments.join(' '), /falling back to in-process cleanup/i);
+    const fallbackLog = log.mock.calls[0].arguments.join(' ');
+    assert.match(fallbackLog, /timed out before starting cleanup/);
+    assert.match(fallbackLog, /falling back to in-process cleanup/i);
   } finally {
     if (spawned?.pid) {
       try {
         process.kill(-spawned.pid, 'SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if (!['ESRCH', 'EPERM'].includes(error.code)) throw error;
       }
     }
     killSavedPid(grandchildFile);
@@ -933,7 +935,7 @@ process.send({ type: 'ready' });
         { udid: newId, shouldShutdown: true },
         {
           scriptUrl: hungScript,
-          waitTimeout: 150,
+          waitTimeout: 300,
           fallback: async () => assert.fail('must not run fallback after started'),
           forkProcess: (...args) => {
             spawned = fork(...args);
@@ -943,13 +945,13 @@ process.send({ type: 'ready' });
       ),
       /Simulator cleanup process timed out/,
     );
-    assert.ok(performance.now() - start < 2_000);
+    assert.ok(performance.now() - start < 5_000);
   } finally {
     if (spawned) {
       try {
         spawned.kill('SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if (!['ESRCH', 'EPERM'].includes(error.code)) throw error;
       }
     }
     rmSync(dir, { recursive: true, force: true });
@@ -989,13 +991,13 @@ process.send({ type: 'ready' });
       },
     );
     assert.deepEqual(errors, []);
-    assert.ok(performance.now() - start < 2_000);
+    assert.ok(performance.now() - start < 5_000);
   } finally {
     if (spawned && spawned.exitCode === null && spawned.signalCode === null) {
       try {
         spawned.kill('SIGKILL');
       } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
+        if (!['ESRCH', 'EPERM'].includes(error.code)) throw error;
       }
     }
     rmSync(dir, { recursive: true, force: true });

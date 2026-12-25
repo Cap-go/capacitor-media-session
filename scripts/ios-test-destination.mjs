@@ -289,8 +289,9 @@ export async function superviseCleanup(
   child.once('exit', onExit);
   child.once('close', onClose);
 
-  const readyLimit = Math.min(startupTimeout, waitTimeout);
-  const closeLimit = Math.min(closeTimeout, waitTimeout);
+  const readyLimit = Math.min(startupTimeout, deadline.timeout);
+  const waitLimit = Math.min(waitTimeout, deadline.timeout);
+  const closeLimit = Math.min(closeTimeout, deadline.timeout);
   const readyInTime = await waitUntil(
     () => (spawned && ready) || closed || disconnected || Boolean(lastError),
     readyLimit,
@@ -351,7 +352,7 @@ export async function superviseCleanup(
 
   const finishedInTime = await waitUntil(
     () => result !== undefined || exited || closed || Boolean(lastError),
-    waitTimeout,
+    waitLimit,
   );
   if (!finishedInTime) {
     if (!started) {
