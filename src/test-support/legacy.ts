@@ -87,7 +87,7 @@ async function ios(load: Load, observe = false) {
 
 type Handoff = {
   name: string;
-  calls: (ActionHandlerOptions['action'] | 'reset')[];
+  calls: (ActionHandlerOptions['action'] | 'press' | 'reset')[];
   pressAfter: number; // The setActionHandler call that native has just handled when the button is pressed.
   late?: boolean; // The press reaches JS after every call has finished, not right after that one.
   main: number;
@@ -100,6 +100,7 @@ const handoffs: Handoff[] = [
   { name: 'five replacements', calls: Array(6).fill('play'), pressAfter: 2, late: true, main: 2 },
   { name: 'first press of a second action', calls: ['play', 'pause'], pressAfter: 2, main: 1 },
   { name: 'two after a silent reset', calls: ['play', 'reset', 'play', 'play'], pressAfter: 3, main: 3 },
+  { name: 'one after a press and a silent reset', calls: ['play', 'press', 'reset', 'play'], pressAfter: 1, main: 1 },
 ];
 
 // Native sends a press to the listener IDs installed when the button is pressed. It reaches JS
@@ -140,6 +141,11 @@ async function iosHandoff(load: Load, { calls, pressAfter, late }: Handoff, dire
   for (const action of calls) {
     if (action === 'reset') {
       installed.clear();
+      continue;
+    }
+    if (action === 'press') {
+      pending = press();
+      arrive();
       continue;
     }
     // Main only delivers to a listener that the app adds itself. The app adds it again after a reset.
