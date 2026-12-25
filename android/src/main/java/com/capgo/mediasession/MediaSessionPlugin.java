@@ -24,6 +24,7 @@ import java.net.URL;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -33,6 +34,10 @@ public class MediaSessionPlugin extends Plugin {
     private final String pluginVersion = "9.0.4";
 
     private static final String TAG = "CapgoMediaSession";
+
+    // Used only by this plugin's JS wrapper, so handler calls do not reach an app's own actionHandler listener.
+    private static final String HANDLER_EVENT = "capgoActionHandler";
+    private static final String LISTENER_EVENT = "actionHandler";
 
     private boolean startServiceOnlyDuringPlayback = true;
 
@@ -45,7 +50,14 @@ public class MediaSessionPlugin extends Plugin {
     private double position = 0.0;
     private double playbackRate = 1.0;
 
-    private final Map<String, PluginCall> actionHandlers = new HashMap<>();
+    private final Map<String, PluginCall> listenerCalls = new HashMap<>();
+    private long listenerGeneration;
+    private long actionListenerGeneration;
+    // Navigations whose previous page may still have calls waiting on the plugin thread.
+    private int pendingNavigations;
+    // The event that receives each registered action. It is chosen at registration and stays until the action is cleared.
+    private final Map<String, String> actionHandlers = new ConcurrentHashMap<>();
+    private final Map<String, PluginCall> callbackActionHandlers = new ConcurrentHashMap<>();
 
     private MediaSessionService service;
 
@@ -299,35 +311,228 @@ public class MediaSessionPlugin extends Plugin {
 
     @PluginMethod(returnType = PluginMethod.RETURN_CALLBACK)
     public void setActionHandler(PluginCall call) {
-        call.setKeepAlive(true);
         String action = call.getString("action");
-        if (action != null) {
-            actionHandlers.put(action, call);
-            if (service != null) {
-                service.updatePossibleActions();
+        if (action == null) {
+            call.reject("action is required");
+            return;
+        }
+
+        JSObject options = call.getData();
+        boolean hasEnabledOption = options.has("enabled");
+        boolean enabled = call.getBoolean("enabled", true);
+        boolean legacyNullHandlerRemoval = !hasEnabledOption && PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId());
+
+        boolean register = enabled && !legacyNullHandlerRemoval;
+        if (register) {
+            call.setKeepAlive(true);
+        }
+        // Validate after setKeepAlive so a reset during callback preparation also wins.
+        synchronized (this) {
+            if (requestedGeneration(options) != listenerGeneration) {
+                call.setKeepAlive(false);
+                if (!PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId())) {
+                    call.reject("Stale media session callback generation");
+                }
+                return;
             }
+            if (register) {
+                enableAction(action);
+                PluginCall previous = callbackActionHandlers.put(action, call);
+                if (previous != null && previous != call) {
+                    previous.release(getBridge());
+                }
+            } else {
+                clearActionHandler(action);
+                resolveCallIfTracked(call);
+            }
+            updateServiceActionsIfNeeded();
+        }
+    }
+
+    /**
+     * JS released before generations existed sends no stamp. Every page load resets the bridge, so
+     * such a call belongs to the current page unless it was already queued when that page started.
+     */
+    private long requestedGeneration(JSObject options) {
+        if (options.has("expectedGeneration")) {
+            return options.optLong("expectedGeneration", 0);
+        }
+        return pendingNavigations == 0 ? listenerGeneration : 0;
+    }
+
+    private boolean hasActionListeners() {
+        return hasListeners(HANDLER_EVENT) || hasListeners(LISTENER_EVENT);
+    }
+
+    @Override
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    public synchronized void addListener(PluginCall call) {
+        String event = call.getString("eventName");
+        if (HANDLER_EVENT.equals(event) || LISTENER_EVENT.equals(event)) {
+            actionListenerGeneration = listenerGeneration;
+        }
+        super.addListener(call);
+        listenerCalls.put(call.getCallbackId(), call);
+    }
+
+    @Override
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    public synchronized void removeListener(PluginCall call) {
+        if (HANDLER_EVENT.equals(call.getString("eventName")) && actionHandlers.containsValue(HANDLER_EVENT)) {
+            // Still the receiver of a registered action. The next reset removes and releases it.
+            return;
+        }
+        super.removeListener(call);
+        listenerCalls.remove(call.getString("callbackId"));
+    }
+
+    @PluginMethod
+    public synchronized void setActionHandlerListener(PluginCall call) {
+        String action = call.getString("action");
+        if (action == null) {
+            call.reject("action is required");
+            return;
+        }
+
+        long expected = requestedGeneration(call.getData());
+        // Only stamped callers install their listener first and retry when it is stale.
+        long installed = call.getData().has("expectedGeneration") ? actionListenerGeneration : expected;
+        JSObject result = new JSObject();
+        result.put("generation", Math.min(expected, installed));
+        result.put("resetGeneration", listenerGeneration);
+        if (expected != listenerGeneration || installed != listenerGeneration) {
+            call.resolve(result);
+            return;
+        }
+        if (call.getBoolean("enabled", true)) {
+            enableAction(action);
+            releaseActionCallback(action);
         } else {
+            clearActionHandler(action);
+        }
+        call.resolve(result);
+        updateServiceActionsIfNeeded();
+    }
+
+    /**
+     * Called before public bulk removal. Capacitor's JS drops listener callbacks as soon as it posts
+     * their removal, so the actions must be cleared while those callbacks can still receive a press.
+     */
+    @PluginMethod
+    public synchronized void clearActionHandlers(PluginCall call) {
+        clearActionHandlers();
+        call.resolve();
+        updateServiceActionsIfNeeded();
+    }
+
+    private void clearActionHandlers() {
+        actionHandlers.clear();
+        for (PluginCall callback : callbackActionHandlers.values()) {
+            callback.release(getBridge());
+        }
+        callbackActionHandlers.clear();
+    }
+
+    private void enableAction(String action) {
+        actionHandlers.put(action, hasListeners(HANDLER_EVENT) ? HANDLER_EVENT : LISTENER_EVENT);
+    }
+
+    private void clearActionHandler(String action) {
+        actionHandlers.remove(action);
+        releaseActionCallback(action);
+    }
+
+    private void releaseActionCallback(String action) {
+        PluginCall callback = callbackActionHandlers.remove(action);
+        if (callback != null) {
+            callback.release(getBridge());
+        }
+    }
+
+    private void resolveCallIfTracked(PluginCall call) {
+        if (call != null && !PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId())) {
             call.resolve();
         }
     }
 
+    private void updateServiceActionsIfNeeded() {
+        if (service != null) {
+            service.updatePossibleActions();
+        }
+    }
+
+    @Override
+    @PluginMethod
+    public synchronized void removeAllListeners(PluginCall call) {
+        // Bridge.reset clears saved calls itself. Public removal only clears event listeners.
+        if (getBridge() != null) {
+            for (PluginCall listener : listenerCalls.values()) {
+                listener.release(getBridge());
+            }
+        }
+        resetListeners();
+        call.resolve();
+    }
+
+    /** Capacitor calls this on every navigation, including the first page load. */
+    @Override
+    public synchronized void removeAllListeners() {
+        resetListeners();
+        pendingNavigations++;
+        if (getBridge() != null) {
+            // Plugin calls share this queue. Calls from the previous page run before this marker.
+            getBridge().execute(() -> {
+                synchronized (this) {
+                    pendingNavigations--;
+                }
+            });
+        }
+    }
+
+    private void resetListeners() {
+        boolean removed = hasActionListeners();
+        super.removeAllListeners();
+        for (PluginCall listener : listenerCalls.values()) {
+            // Capacitor saves a call after addListener returns. Do not let it save a removed listener.
+            listener.setKeepAlive(false);
+        }
+        listenerCalls.clear();
+        listenerGeneration++;
+        clearActionHandlers();
+        if (removed && getBridge() != null) {
+            JSObject data = new JSObject();
+            data.put("generation", listenerGeneration);
+            getBridge().triggerWindowJSEvent("capgoMediaSessionListenersRemoved", data.toString());
+        }
+        updateServiceActionsIfNeeded();
+    }
+
     public boolean hasActionHandler(String action) {
-        PluginCall handler = actionHandlers.get(action);
-        return handler != null && !PluginCall.CALLBACK_ID_DANGLING.equals(handler.getCallbackId());
+        return actionHandlers.containsKey(action);
     }
 
     public void actionCallback(String action) {
         actionCallback(action, new JSObject());
     }
 
-    public void actionCallback(String action, JSObject data) {
-        PluginCall handler = actionHandlers.get(action);
-        if (handler != null && !PluginCall.CALLBACK_ID_DANGLING.equals(handler.getCallbackId())) {
-            data.put("action", action);
-            handler.resolve(data);
-        } else {
+    /** The service calls this on main. A reset runs before or after the whole delivery, never inside it. */
+    public synchronized void actionCallback(String action, JSObject data) {
+        if (!hasActionHandler(action)) {
             Log.d(TAG, "No handler for action " + action);
+            return;
         }
+        data.put("action", action);
+        PluginCall callback = callbackActionHandlers.get(action);
+        if (callback != null && !PluginCall.CALLBACK_ID_DANGLING.equals(callback.getCallbackId())) {
+            callback.resolve(data);
+            return;
+        }
+        String receiver = actionHandlers.get(action);
+        if (hasListeners(receiver)) {
+            notifyListeners(receiver, data);
+            return;
+        }
+        Log.d(TAG, "No delivery path for action " + action);
     }
 
     @PluginMethod

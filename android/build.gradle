@@ -18,6 +18,13 @@ buildscript {
 
 apply plugin: 'com.android.library'
 
+// The published package omits src/test, so consumers must not download the Robolectric SDK jar.
+def hasUnitTests = file('src/test').exists()
+
+configurations {
+    robolectricRuntime
+}
+
 android {
     namespace = "com.capgo.mediasession"
     compileSdk = rootProject.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 37
@@ -34,6 +41,9 @@ android {
     }
     lintOptions {
         abortOnError = false
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
@@ -53,6 +63,25 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.media:media:$androidxMediaVersion"
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.mockito:mockito-core:5.14.2"
+    testImplementation "org.robolectric:robolectric:4.15.1"
+    if (hasUnitTests) {
+        testImplementation "org.robolectric:android-all-instrumented:14-robolectric-10818077-i7"
+    }
+    robolectricRuntime "org.robolectric:android-all-instrumented:14-robolectric-10818077-i7"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+tasks.register('prepareRobolectricDependencies', Copy) {
+    from configurations.robolectricRuntime
+    into layout.buildDirectory.dir('robolectric-deps')
+}
+
+tasks.withType(Test).configureEach {
+    if (hasUnitTests) {
+        dependsOn prepareRobolectricDependencies
+    }
+    systemProperty 'robolectric.offline', 'true'
+    systemProperty 'robolectric.dependency.dir', layout.buildDirectory.dir('robolectric-deps').get().asFile.absolutePath
 }

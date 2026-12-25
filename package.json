@@ -35,10 +35,11 @@
     "controls"
   ],
   "scripts": {
+    "test": "bun test src",
     "verify": "npm run verify:ios && npm run verify:android && npm run verify:web",
     "verify:ios": "node --test scripts/ios-test-destination.test.mjs && node scripts/ios-test-destination.mjs",
     "verify:android": "cd android && ./gradlew clean build test && cd ..",
-    "verify:web": "npm run build",
+    "verify:web": "npm run build && npm run test",
     "lint": "npm run eslint && npm run prettier -- --check && npm run swiftlint -- lint",
     "fmt": "npm run eslint -- --fix && npm run prettier -- --write && npm run swiftlint -- --fix --format",
     "eslint": "eslint .",
@@ -69,11 +70,11 @@
     "eslint": "^10.0.0",
     "prettier": "^3.6.2",
     "prettier-plugin-java": "^2.7.7",
+    "prettier-pretty-check": "^0.2.0",
     "rimraf": "^6.1.0",
     "rollup": "^4.53.2",
     "swiftlint": "^2.0.0",
-    "typescript": "^6.0.3",
-    "prettier-pretty-check": "^0.2.0"
+    "typescript": "^6.0.3"
   },
   "peerDependencies": {
     "@capacitor/core": "^9.0.0"
