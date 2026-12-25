@@ -1,16 +1,26 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { setTimeout as delay } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const deadline = { timeout: 600_000, killSignal: 'SIGKILL' };
 const scheme = 'CapgoCapacitorMediaSession';
 const minimumIos = 16; // Package.swift
 const executeFile = promisify(execFile);
+
+export function isEntryPoint(moduleUrl = import.meta.url, entryPath = process.argv[1], metaMain = import.meta.main) {
+  if (typeof metaMain === 'boolean') return metaMain;
+  if (!entryPath) return false;
+  try {
+    return realpathSync(fileURLToPath(moduleUrl)) === realpathSync(entryPath);
+  } catch {
+    return moduleUrl === pathToFileURL(entryPath).href;
+  }
+}
 
 export function createSimctl(execute = async (...args) => (await executeFile(...args)).stdout, signal) {
   return async (...args) =>
@@ -91,23 +101,280 @@ async function reserveDevice(udid) {
     if (code === (mac ? 75 : 1)) return;
     if (code !== 0) throw new Error(`Simulator reservation failed (${signal ?? code})`);
     // A previous owner may have unlinked the file between open and lock.
-    reserved = lstatSync(path, { throwIfNoEntry: false })?.ino === fstatSync(fd).ino;
+    const pathInfo = lstatSync(path, { throwIfNoEntry: false });
+    const fdInfo = fstatSync(fd);
+    reserved = pathInfo?.dev === fdInfo.dev && pathInfo?.ino === fdInfo.ino;
     if (!reserved) return;
   } finally {
     if (!reserved) closeSync(fd);
   }
-  return () => {
-    try {
-      unlinkSync(path);
-    } finally {
-      closeSync(fd);
-    }
+  return {
+    fd,
+    release() {
+      try {
+        unlinkSync(path);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      } finally {
+        closeSync(fd);
+      }
+    },
   };
+}
+
+function disconnectChild(child) {
+  try {
+    if (child.connected && typeof child.disconnect === 'function') child.disconnect();
+  } catch {
+    // Ignore IPC teardown errors if the child is already exiting.
+  }
+}
+
+function terminateChild(child) {
+  disconnectChild(child);
+  try {
+    if (typeof child.kill === 'function') child.kill('SIGKILL');
+  } catch {
+    // Ignore errors when the child already exited or failed to spawn.
+  }
+  try {
+    child.unref?.();
+  } catch {
+    // Ignore unref failures on mock children.
+  }
+}
+
+export async function superviseCleanup(
+  device,
+  {
+    scriptUrl = new URL('./ios-simulator-cleanup.mjs', import.meta.url),
+    forkProcess = fork,
+    fallback = cleanupSimctl,
+    startupTimeout = 10_000,
+    waitTimeout = deadline.timeout,
+    closeTimeout = 5_000,
+  } = {},
+) {
+  const runFallback = (reason) => {
+    console.error(`Simulator cleanup supervisor unavailable (${reason}); falling back to in-process cleanup.`);
+    return cleanupDevice(device, fallback);
+  };
+
+  let child;
+  try {
+    // Keep command timers and subsequent delete alive even if the runner is killed.
+    child = forkProcess(scriptUrl, {
+      detached: true,
+      execArgv: [],
+      serialization: 'advanced',
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    });
+  } catch (error) {
+    return runFallback(error.message);
+  }
+
+  let spawned = false;
+  let ready = false;
+  let started = false;
+  let result;
+  let closed = false;
+  let closeCode;
+  let closeSignal;
+  let disconnected = false;
+  let lastError;
+  const waiters = new Set();
+  const notify = () => {
+    for (const check of [...waiters]) check();
+  };
+  const waitUntil = (predicate, timeout) => {
+    if (predicate()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = (value) => {
+        clearTimeout(timer);
+        waiters.delete(check);
+        resolve(value);
+      };
+      const check = () => {
+        if (predicate()) done(true);
+      };
+      const timer = setTimeout(() => done(predicate()), timeout);
+      waiters.add(check);
+    });
+  };
+
+  const onSpawn = () => {
+    spawned = true;
+    notify();
+  };
+  const onMessage = (message) => {
+    if (message?.type === 'ready') {
+      ready = true;
+    } else if (message?.type === 'started') {
+      started = true;
+    } else if (message?.type === 'result' && Array.isArray(message.errors)) {
+      result = message.errors;
+    }
+    notify();
+  };
+  const onError = (error) => {
+    lastError ??= error;
+    notify();
+  };
+  const onDisconnect = () => {
+    disconnected = true;
+    notify();
+  };
+  const onClose = (code, signal) => {
+    closed = true;
+    closeCode = code;
+    closeSignal = signal;
+    notify();
+  };
+  const detachListeners = () => {
+    child.off('spawn', onSpawn);
+    child.off('message', onMessage);
+    child.off('error', onError);
+    child.off('disconnect', onDisconnect);
+    child.off('close', onClose);
+    if (!closed) child.on('error', () => {});
+  };
+
+  child.on('spawn', onSpawn);
+  child.on('message', onMessage);
+  child.on('error', onError);
+  child.on('disconnect', onDisconnect);
+  child.once('close', onClose);
+
+  const readyLimit = Math.min(startupTimeout, waitTimeout);
+  const readyInTime = await waitUntil(
+    () => (spawned && ready) || closed || disconnected || Boolean(lastError),
+    readyLimit,
+  );
+  if (!readyInTime || !spawned || !ready || closed || disconnected || lastError) {
+    const reason =
+      lastError?.message ??
+      (closed
+        ? `exited before ready (${closeSignal ?? closeCode})`
+        : disconnected
+          ? 'IPC disconnected before ready'
+          : 'timed out waiting for ready');
+    terminateChild(child);
+    detachListeners();
+    return runFallback(reason);
+  }
+
+  if (!child.connected) {
+    terminateChild(child);
+    detachListeners();
+    return runFallback('IPC disconnected before sending device');
+  }
+
+  let sendTimer;
+  const sendError = await new Promise((resolve) => {
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(sendTimer);
+      waiters.delete(watchAbort);
+      resolve(error ?? undefined);
+    };
+    const watchAbort = () => {
+      if (lastError) finish(lastError);
+      else if (closed) finish(new Error(`exited during send (${closeSignal ?? closeCode})`));
+      else if (disconnected) finish(new Error('IPC disconnected during send'));
+    };
+    sendTimer = setTimeout(() => finish(new Error('timed out sending device')), readyLimit);
+    waiters.add(watchAbort);
+    try {
+      child.send(device, finish);
+    } catch (error) {
+      finish(error);
+    }
+  });
+  if (sendError) {
+    if (!started) {
+      terminateChild(child);
+      detachListeners();
+      return runFallback(sendError.message);
+    }
+    lastError ??= sendError;
+  }
+
+  const finishedInTime = await waitUntil(() => result !== undefined || closed || Boolean(lastError), waitTimeout);
+  if (!finishedInTime) {
+    if (!started) {
+      terminateChild(child);
+      detachListeners();
+      return runFallback('timed out before starting cleanup');
+    }
+    disconnectChild(child);
+    try {
+      child.unref?.();
+    } catch {
+      // Ignore unref failures on mock children.
+    }
+    detachListeners();
+    throw new Error('Simulator cleanup process timed out');
+  }
+  if (result === undefined && !started) {
+    const reason =
+      lastError?.message ??
+      (closed ? `exited before starting cleanup (${closeSignal ?? closeCode})` : 'failed before starting cleanup');
+    terminateChild(child);
+    detachListeners();
+    return runFallback(reason);
+  }
+
+  if (result !== undefined && !closed) {
+    const closedInTime = await waitUntil(() => closed, Math.min(closeTimeout, waitTimeout));
+    if (!closedInTime) terminateChild(child);
+  }
+  if (result !== undefined) {
+    detachListeners();
+    if (closeCode === 0 || !closed) return result;
+    return [...result, new Error(`Simulator cleanup process failed (${closeSignal ?? closeCode})`)];
+  }
+  if (!closed) {
+    disconnectChild(child);
+    try {
+      child.unref?.();
+    } catch {
+      // Ignore unref failures on mock children.
+    }
+  }
+  detachListeners();
+  throw lastError ?? new Error(`Simulator cleanup process failed (${closeSignal ?? closeCode})`);
+}
+
+export async function cleanupDevice({ udid, shouldShutdown, runtimeId, name, before }, cleanup = cleanupSimctl) {
+  const errors = [];
+  if (!udid) {
+    try {
+      udid = await recoverDevice(cleanup, runtimeId, name, before);
+      if (!udid) {
+        console.error(
+          `Could not locate "${name}" for cleanup: no matching temporary simulator appeared before recovery ended.`,
+        );
+      }
+    } catch (error) {
+      console.error(`Could not locate "${name}" for cleanup: ${error.message}`);
+    }
+  }
+  if (udid) {
+    for (const command of shouldShutdown ? ['shutdown', 'delete'] : ['delete']) {
+      try {
+        await cleanup([command, udid]);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  }
+  return errors;
 }
 
 export async function withIosTestDestination(use, run, interruption) {
   const provision = run ?? createSimctl(undefined, interruption);
-  const cleanup = run ? (args) => run(...args) : cleanupSimctl;
   const { devices = {} } = JSON.parse(await provision('list', 'devices', 'available', '-j'));
   interruption?.throwIfAborted();
   for (const key of Object.keys(devices).sort().reverse()) {
@@ -115,12 +382,12 @@ export async function withIosTestDestination(use, run, interruption) {
     if (!major || Number(major) < minimumIos) continue;
     for (const { name, isAvailable, udid } of devices[key]) {
       if (name?.startsWith(temporaryPrefix) || !isAvailable || typeof udid !== 'string' || !udid) continue;
-      const release = await reserveDevice(udid);
-      if (!release) continue;
+      const reservation = await reserveDevice(udid);
+      if (!reservation) continue;
       try {
-        return await use(`platform=iOS Simulator,id=${udid}`);
+        return await use(`platform=iOS Simulator,id=${udid}`, reservation.fd);
       } finally {
-        release();
+        reservation.release();
       }
     }
   }
@@ -145,22 +412,13 @@ export async function withIosTestDestination(use, run, interruption) {
   }
 
   // An interrupted boot may have started the device before xcrun was killed.
-  const shouldShutdown = udid && (booted || interruption?.aborted);
-  if (!udid) {
-    try {
-      udid = await recoverDevice(cleanup, runtime.identifier, name, before);
-    } catch (error) {
-      console.error(`Could not locate "${name}" for cleanup: ${error.message}`);
-    }
-  }
-  if (udid) {
-    for (const command of shouldShutdown ? ['shutdown', 'delete'] : ['delete']) {
-      try {
-        await cleanup([command, udid]);
-      } catch (error) {
-        errors.push(error);
-      }
-    }
+  const device = udid
+    ? { udid, shouldShutdown: Boolean(booted || interruption?.aborted) }
+    : { runtimeId: runtime.identifier, name, before };
+  try {
+    errors.push(...(run ? await cleanupDevice(device, (args) => run(...args)) : await superviseCleanup(device)));
+  } catch (error) {
+    errors.push(error);
   }
   for (const error of errors.slice(1)) console.error(`Simulator cleanup failed: ${error.message}`);
   if (errors.length) throw errors[0];
@@ -190,27 +448,32 @@ function selectPhone(runtimes, devicetypes) {
   throw new Error(`No compatible iPhone device type for iOS ${eligible.map((entry) => entry.version).join(', ')}.`);
 }
 
-export async function runTests(destination, interruption, launch = spawn) {
+export async function runTests(destination, interruption, launch = spawn, reservationFd) {
   interruption.throwIfAborted();
   console.log(destination);
+  const stdio = reservationFd === undefined ? 'inherit' : ['inherit', 'inherit', 'inherit', reservationFd];
   return new Promise((resolve, reject) => {
     const child = launch(
       'xcodebuild',
       ['test', '-scheme', scheme, '-destination', destination, '-parallel-testing-enabled', 'NO'],
-      { ...deadline, stdio: 'inherit' },
+      { ...deadline, stdio },
     );
     const stop = () => child.kill('SIGTERM');
+    const cleanup = () => interruption.removeEventListener('abort', stop);
     interruption.addEventListener('abort', stop);
-    child.once('error', reject);
+    child.once('error', (error) => {
+      cleanup();
+      reject(error);
+    });
     child.once('close', (code, signal) => {
-      interruption.removeEventListener('abort', stop);
+      cleanup();
       if (code === 0) resolve();
       else reject(new Error(`xcodebuild test failed (${signal ?? code})`));
     });
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntryPoint()) {
   execFileSync('xcodebuild', ['-scheme', scheme, '-destination', 'generic/platform=iOS', 'build'], {
     ...deadline,
     stdio: 'inherit',
@@ -221,7 +484,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.on('SIGTERM', stop);
   try {
     await withIosTestDestination(
-      (destination) => runTests(destination, interruption.signal),
+      (destination, reservationFd) => runTests(destination, interruption.signal, undefined, reservationFd),
       undefined,
       interruption.signal,
     );

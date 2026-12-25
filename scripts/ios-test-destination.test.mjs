@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter, once } from 'node:events';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { createSimctl, runTests, withIosTestDestination } from './ios-test-destination.mjs';
+import {
+  createSimctl,
+  isEntryPoint,
+  runTests,
+  superviseCleanup,
+  withIosTestDestination,
+} from './ios-test-destination.mjs';
 
 const newId = `new-id-${process.pid}`;
 const newDestination = `platform=iOS Simulator,id=${newId}`;
@@ -291,6 +299,32 @@ test('reports the original create error and temporary name if recovery listing f
   assert.ok(message.endsWith(`list failed (${listings})`));
 });
 
+test('logs the temporary simulator name when recovery listings succeed without finding a match', async (t) => {
+  const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
+  const createError = new Error('create timed out');
+  const log = t.mock.method(console, 'error', () => {});
+  let listings = 0;
+  await assert.rejects(
+    withIosTestDestination(assert.fail, (...args) => {
+      if (args[0] === 'create') throw createError;
+      if (args.join(' ') === 'list devices -j') {
+        listings += 1;
+        return JSON.stringify({ devices: { [runtime.identifier]: [] } });
+      }
+      return run(...args);
+    }),
+    (error) => error === createError,
+  );
+  assert.ok(listings > 1);
+  assert.deepEqual(
+    calls.filter(([cmd]) => cmd === 'delete'),
+    [],
+  );
+  const message = log.mock.calls[0].arguments.join(' ');
+  assert.ok(message.includes('MediaSession Tests (temporary) ' + process.pid));
+  assert.match(message, /no matching temporary simulator/i);
+});
+
 test('deletes the created device even if boot fails', async () => {
   const { calls, run } = mockSimctl({ runtimes: [runtime], devicetypes: [phone] });
   await assert.rejects(
@@ -308,18 +342,21 @@ const testCommand = `test -scheme CapgoCapacitorMediaSession -destination ${newD
 function interruptedRun({ command, signal, stall = false, group = false }, afterCreate) {
   const dir = mkdtempSync(join(tmpdir(), 'media-session-interrupt-'));
   try {
-    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$@" >> commands\n', { mode: 0o700 });
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$PPID" > runner\necho "$@" >> commands\n', {
+      mode: 0o700,
+    });
     writeFileSync(
       join(dir, 'xcrun'),
       `#!/bin/sh
+read -r runner < runner
 echo "$2" >> commands
 case "$*" in
   "simctl ${command} "*)
-    kill -${signal} "${group ? '-' : ''}$PPID"
+    kill -${signal} "${group ? '-' : ''}$runner"
     ${stall ? 'read -r line' : ''}
     ;;
   "simctl list devices -j")
-    printf '{"devices":{"${runtime.identifier}":[{"name":"MediaSession Tests (temporary) %s","udid":"${newId}"}]}}' "$PPID"
+    printf '{"devices":{"${runtime.identifier}":[{"name":"MediaSession Tests (temporary) %s","udid":"${newId}"}]}}' "$runner"
     ;;
   "simctl list "*) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
   "simctl create "*) echo ${newId} ;;
@@ -331,7 +368,7 @@ if [ "$2" = delete ]; then echo "deleted $3" >> commands; fi
     const result = spawnSync(process.execPath, [fileURLToPath(script)], {
       cwd: dir,
       detached: group,
-      env: { ...process.env, PATH: dir },
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
       encoding: 'utf8',
       timeout: 5000,
       killSignal: 'SIGKILL',
@@ -377,6 +414,443 @@ test('SIGTERM during delete fails the command and lets deletion finish', () => {
 
 test('SIGINT to the entire foreground process group lets deletion finish', () => {
   interruptedRun({ command: 'delete', signal: 'INT', group: true }, ['boot', testCommand, 'shutdown']);
+});
+
+test('runs verification when invoked through a symlink', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-symlink-'));
+  try {
+    const linkPath = join(dir, 'verify-ios-link.mjs');
+    symlinkSync(fileURLToPath(script), linkPath);
+    const udid = `symlink-${process.pid}`;
+    const destination = `platform=iOS Simulator,id=${udid}`;
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$@" >> commands\n', { mode: 0o700 });
+    writeFileSync(
+      join(dir, 'xcrun'),
+      `#!/bin/sh
+echo '${JSON.stringify({ devices: { [runtime.identifier]: [{ isAvailable: true, udid }] } })}'
+`,
+      { mode: 0o700 },
+    );
+    const result = spawnSync(process.execPath, [linkPath], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), destination);
+    assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [
+      '-scheme CapgoCapacitorMediaSession -destination generic/platform=iOS build',
+      `test -scheme CapgoCapacitorMediaSession -destination ${destination} -parallel-testing-enabled NO`,
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('isEntryPoint compares realpaths when import.meta.main is unavailable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-entry-'));
+  try {
+    const linkPath = join(dir, 'entry-link.mjs');
+    symlinkSync(fileURLToPath(script), linkPath);
+    assert.equal(isEntryPoint(script.href, linkPath, null), true);
+    assert.equal(isEntryPoint(script.href, fileURLToPath(import.meta.url), null), false);
+    assert.equal(isEntryPoint(script.href, '{"devices":{}}', null), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('keeps a borrowed simulator reserved until an orphaned xcodebuild exits after parent SIGKILL', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-orphan-lock-'));
+  const udid = `orphan-${process.pid}`;
+  const devices = { [runtime.identifier]: [{ isAvailable: true, udid }] };
+  let xctestPid;
+  try {
+    writeFileSync(
+      join(dir, 'xcodebuild'),
+      `#!/bin/sh
+if [ "$1" = "test" ]; then
+  echo "$$" > xctest
+  read -r runner < runner
+  kill -KILL "$runner"
+  exec "${process.execPath}" -e "setInterval(() => {}, 1000)"
+fi
+echo "$PPID" > runner
+`,
+      { mode: 0o700 },
+    );
+    writeFileSync(join(dir, 'xcrun'), `#!/bin/sh\necho '${JSON.stringify({ devices })}'\n`, { mode: 0o700 });
+    const runner = spawn(process.execPath, [fileURLToPath(script)], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      stdio: 'ignore',
+    });
+    const [code, signal] = await once(runner, 'exit');
+    assert.equal(code, null);
+    assert.equal(signal, 'SIGKILL');
+    xctestPid = parseInt(readFileSync(join(dir, 'xctest'), 'utf8'), 10);
+    assert.ok(Number.isInteger(xctestPid));
+
+    const { run } = mockSimctl({ runtimes: [], devicetypes: [phone] }, devices);
+    await assert.rejects(withIosTestDestination(assert.fail, run), /No available iOS simulator runtime/);
+
+    process.kill(xctestPid, 'SIGKILL');
+    const waitEnd = performance.now() + 2_000;
+    while (performance.now() < waitEnd) {
+      try {
+        process.kill(xctestPid, 0);
+        await delay(20);
+      } catch (error) {
+        if (error.code === 'ESRCH') {
+          xctestPid = undefined;
+          break;
+        }
+        throw error;
+      }
+    }
+    assert.equal(xctestPid, undefined, 'orphaned xcodebuild stand-in did not exit');
+    assert.equal(await withIosTestDestination((destination) => destination, run), `platform=iOS Simulator,id=${udid}`);
+  } finally {
+    if (xctestPid) {
+      try {
+        process.kill(xctestPid, 'SIGKILL');
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeDeadlinePreload(dir) {
+  writeFileSync(
+    join(dir, 'deadline.cjs'),
+    `const children = require('node:child_process');
+const log = line => require('node:fs').appendFileSync('commands', line + '\\n');
+const spawn = children.spawn;
+children.spawn = (file, args, options) => {
+  const command = args[1];
+  if (file !== 'xcrun' || !['shutdown', 'delete'].includes(command)) return spawn(file, args, options);
+  log(command + ' ' + options.timeout + ' ' + options.killSignal);
+  const child = spawn(file, args, command === 'shutdown' ? { ...options, timeout: 250 } : options);
+  child.once('exit', (code, signal) => {
+    if (command === 'shutdown') require('node:fs').rmSync('shutdown', { force: true });
+    log(command + ' exited ' + (signal ?? code));
+  });
+  return child;
+};
+require('node:module').syncBuiltinESMExports();
+`,
+  );
+}
+
+function killSavedPid(path) {
+  try {
+    process.kill(parseInt(readFileSync(path, 'utf8'), 10), 'SIGKILL');
+  } catch (error) {
+    if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
+  }
+}
+
+test('bounds hung shutdown and deletes the simulator after the runner is SIGKILLed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-orphan-'));
+  try {
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$PPID" > runner\n', { mode: 0o700 });
+    writeFileSync(
+      join(dir, 'xcrun'),
+      `#!/bin/sh
+case "$2" in
+  list) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
+  create) echo ${newId} ;;
+  shutdown)
+    echo "$$" > shutdown
+    read -r runner < runner
+    kill -KILL "$runner"
+    kill -STOP "$$"
+    ;;
+  delete) echo "deleted $3" >> commands ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    // Record the real deadlines and shorten only the hung stand-in's timer.
+    writeDeadlinePreload(dir);
+    // The supervisor inherits stderr, so spawnSync sees EOF only after cleanup exits.
+    const result = spawnSync(process.execPath, [fileURLToPath(script)], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NODE_OPTIONS: '--require=./deadline.cjs' },
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, 'SIGKILL', result.stderr);
+    assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [
+      'shutdown 600000 SIGKILL',
+      'shutdown exited SIGKILL',
+      'delete 600000 SIGKILL',
+      `deleted ${newId}`,
+      'delete exited 0',
+    ]);
+  } finally {
+    killSavedPid(join(dir, 'shutdown'));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('bounds hung shutdown and still runs delete through the production cleanup path', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-shutdown-timeout-'));
+  try {
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    writeFileSync(
+      join(dir, 'xcrun'),
+      `#!/bin/sh
+case "$2" in
+  list) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
+  create) echo ${newId} ;;
+  shutdown)
+    echo "$$" > shutdown
+    kill -STOP "$$"
+    ;;
+  delete) echo "deleted $3" >> commands ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    writeDeadlinePreload(dir);
+    const result = spawnSync(process.execPath, [fileURLToPath(script)], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NODE_OPTIONS: '--require=./deadline.cjs' },
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [
+      'shutdown 600000 SIGKILL',
+      'shutdown exited SIGKILL',
+      'delete 600000 SIGKILL',
+      `deleted ${newId}`,
+      'delete exited 0',
+    ]);
+  } finally {
+    killSavedPid(join(dir, 'shutdown'));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('falls back to bounded in-process cleanup and preserves the original error when the supervisor file is missing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-missing-supervisor-'));
+  try {
+    const copiedScript = join(dir, 'ios-test-destination.mjs');
+    copyFileSync(fileURLToPath(script), copiedScript);
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\nif [ "$1" = "test" ]; then exit 1; fi\nexit 0\n', {
+      mode: 0o700,
+    });
+    writeFileSync(
+      join(dir, 'xcrun'),
+      `#!/bin/sh
+case "$2" in
+  list) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
+  create) echo ${newId} ;;
+  shutdown)
+    echo "$$" > shutdown
+    kill -STOP "$$"
+    ;;
+  delete) echo "deleted $3" >> commands ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    writeDeadlinePreload(dir);
+    const result = spawnSync(process.execPath, [copiedScript], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NODE_OPTIONS: '--require=./deadline.cjs' },
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /xcodebuild test failed \(1\)/);
+    assert.doesNotMatch(result.stderr, /EPIPE/);
+    assert.match(result.stderr, /falling back to in-process cleanup/i);
+    assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [
+      'shutdown 600000 SIGKILL',
+      'shutdown exited SIGKILL',
+      'delete 600000 SIGKILL',
+      `deleted ${newId}`,
+      'delete exited 0',
+    ]);
+  } finally {
+    killSavedPid(join(dir, 'shutdown'));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+for (const mode of ['callback', 'throw']) {
+  test(`falls back to in-process cleanup when supervisor send fails (${mode})`, async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    const calls = [];
+    const fallback = async (args) => {
+      calls.push(args);
+      return '';
+    };
+    const forkProcess = () => {
+      const child = new EventEmitter();
+      child.connected = true;
+      child.killed = false;
+      child.disconnect = () => {
+        child.connected = false;
+      };
+      child.kill = () => {
+        child.killed = true;
+      };
+      child.unref = () => {};
+      child.send = (_message, callback) => {
+        const error = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+        if (mode === 'throw') throw error;
+        queueMicrotask(() => callback(error));
+      };
+      queueMicrotask(() => {
+        child.emit('spawn');
+        child.emit('message', { type: 'ready' });
+      });
+      return child;
+    };
+    const errors = await superviseCleanup({ udid: newId, shouldShutdown: true }, { forkProcess, fallback });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(calls, [
+      ['shutdown', newId],
+      ['delete', newId],
+    ]);
+    assert.match(log.mock.calls[0].arguments.join(' '), /falling back to in-process cleanup/i);
+  });
+}
+
+test('supervisor disconnects IPC after sending result even with a disconnect listener preload', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-disconnect-'));
+  try {
+    writeFileSync(join(dir, 'disconnect-listener.cjs'), "process.on('disconnect', () => {});\n");
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    writeFileSync(
+      join(dir, 'xcrun'),
+      `#!/bin/sh
+case "$2" in
+  list) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
+  create) echo ${newId} ;;
+  delete) echo "deleted $3" >> commands ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const result = spawnSync(process.execPath, [fileURLToPath(script)], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NODE_OPTIONS: '--require=./disconnect-listener.cjs' },
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [`deleted ${newId}`]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('bounds waiting for a hung supervisor', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-hung-supervisor-'));
+  let spawned;
+  try {
+    const hungScript = join(dir, 'hung-supervisor.mjs');
+    writeFileSync(
+      hungScript,
+      `process.once('message', () => {
+  process.send({ type: 'started' });
+  setInterval(() => {}, 1000);
+});
+process.send({ type: 'ready' });
+`,
+    );
+    const { fork } = await import('node:child_process');
+    const start = performance.now();
+    await assert.rejects(
+      superviseCleanup(
+        { udid: newId, shouldShutdown: true },
+        {
+          scriptUrl: hungScript,
+          waitTimeout: 150,
+          fallback: async () => assert.fail('must not run fallback after started'),
+          forkProcess: (...args) => {
+            spawned = fork(...args);
+            return spawned;
+          },
+        },
+      ),
+      /Simulator cleanup process timed out/,
+    );
+    assert.ok(performance.now() - start < 2_000);
+  } finally {
+    if (spawned) {
+      try {
+        spawned.kill('SIGKILL');
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('does not hang if a supervisor stays open after sending its result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-linger-supervisor-'));
+  let spawned;
+  try {
+    const lingerScript = join(dir, 'linger-supervisor.mjs');
+    writeFileSync(
+      lingerScript,
+      `process.once('message', () => {
+  process.send({ type: 'started' });
+  process.send({ type: 'result', errors: [] }, () => {
+    if (process.connected) process.disconnect();
+  });
+  setInterval(() => {}, 1000);
+});
+process.send({ type: 'ready' });
+`,
+    );
+    const { fork } = await import('node:child_process');
+    const start = performance.now();
+    const errors = await superviseCleanup(
+      { udid: newId, shouldShutdown: false },
+      {
+        scriptUrl: lingerScript,
+        waitTimeout: 2_000,
+        closeTimeout: 100,
+        fallback: async () => assert.fail('must not run fallback after result'),
+        forkProcess: (...args) => {
+          spawned = fork(...args);
+          return spawned;
+        },
+      },
+    );
+    assert.deepEqual(errors, []);
+    assert.ok(performance.now() - start < 2_000);
+  } finally {
+    if (spawned && spawned.exitCode === null && spawned.signalCode === null) {
+      try {
+        spawned.kill('SIGKILL');
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+      }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('preserves the XCTest error and deletes the simulator when shutdown also fails', async (t) => {
