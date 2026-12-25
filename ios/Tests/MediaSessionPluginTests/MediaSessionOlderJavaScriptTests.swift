@@ -69,6 +69,14 @@ final class MediaSessionOlderJavaScriptTests: MediaSessionPluginActionHandlerTes
         }
     }
 
+    func testRegistersAfterNavigationWithoutCapacitorBridge() {
+        plugin.perform(NSSelectorFromString("removeAllListeners:"), with: nil)
+        drainMainQueue()
+        addActionHandlerListener()
+        registerLegacyActionHandler(action: "play")
+        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
+    }
+
     func testCallQueuedByPreviousPageStaysRejected() {
         let bridge = makeBridge()
         var stale: Bool?

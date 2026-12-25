@@ -324,14 +324,6 @@ final class MediaSessionNavigationTests: MediaSessionPluginActionHandlerTestCase
         assertUnstampedCallRejected(listenerFirst: false)
     }
 
-    func testOlderJavaScriptRegistersAfterNavigationWithoutCapacitorBridge() {
-        plugin.perform(NSSelectorFromString("removeAllListeners:"), with: nil)
-        drainMainQueue()
-        addActionHandlerListener()
-        registerLegacyActionHandler(action: "play")
-        XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
-    }
-
     private func assertUnstampedCallRejected(listenerFirst: Bool) {
         var rejected = false
         let pending = makePluginCall(
