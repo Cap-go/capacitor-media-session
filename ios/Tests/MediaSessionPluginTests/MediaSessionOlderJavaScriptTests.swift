@@ -84,6 +84,25 @@ final class MediaSessionOlderJavaScriptTests: MediaSessionPluginActionHandlerTes
         XCTAssertTrue(plugin.testingHasRegisteredRemoteTarget("play"))
     }
 
+    func testPublicRemovalResolvesAfterCommandTeardown() {
+        let bridge = makeBridge()
+        let originallyEnabled = fakePlayCommand.isEnabled
+        defer { fakePlayCommand.isEnabled = originallyEnabled }
+        fakePlayCommand.isEnabled = false
+        registerActionHandler(action: "play")
+        XCTAssertTrue(fakePlayCommand.isEnabled)
+        var enabledWhenResolved: Bool?
+        let removal = makePluginCall(
+            callbackId: "removal", methodName: "removeAllListeners", options: [:],
+            success: { _, _ in enabledWhenResolved = self.fakePlayCommand.isEnabled },
+            error: { _ in XCTFail("Removal failed") }
+        )
+        bridge.dispatchQueue.async { [plugin] in plugin.removeAllListeners(removal) }
+        drain(bridge)
+        XCTAssertEqual(enabledWhenResolved, false)
+        XCTAssertFalse(plugin.hasListeners("actionHandler"))
+    }
+
     func testRegistersAgainRightAfterItsOwnPublicRemoval() {
         let bridge = makeBridge()
         var accepted: Bool?

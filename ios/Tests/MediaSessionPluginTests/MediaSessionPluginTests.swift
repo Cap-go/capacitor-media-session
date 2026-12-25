@@ -1,3 +1,4 @@
+import Capacitor
 import MediaPlayer
 import UIKit
 import XCTest
@@ -92,6 +93,33 @@ final class MediaSessionPublicationTests: MediaSessionPluginActionHandlerTestCas
         XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyArtist])
         XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyAlbumTitle])
         XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1.0)
+    }
+
+    func testMetadataWithArtworkIsPublished() throws {
+        let center = MPNowPlayingInfoCenter.default()
+        let original = center.nowPlayingInfo
+        defer { center.nowPlayingInfo = original }
+        center.nowPlayingInfo = nil
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 2, height: 3)
+        try UIGraphicsImageRenderer(size: size, format: format).pngData { $0.fill(CGRect(origin: .zero, size: size)) }
+            .write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let settled = expectation(description: "metadata with artwork")
+        plugin.setMetadata(makePluginCall(
+            callbackId: "artwork", methodName: "setMetadata",
+            options: ["title": "Episode 1", "artwork": [["src": file.absoluteString] as JSObject]],
+            success: { _, _ in settled.fulfill() },
+            error: { _ in XCTFail("setMetadata failed") }
+        ))
+        wait(for: [settled], timeout: 1)
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Episode 1")
+        let artwork = center.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        XCTAssertEqual(artwork?.bounds.size, size)
     }
 
     private func call(_ method: String, _ options: [String: Any]) {

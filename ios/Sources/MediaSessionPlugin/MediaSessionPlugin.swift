@@ -101,17 +101,22 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 bridge?.releaseCall(withID: listener.callbackId)
             }
         }
-        super.removeAllListeners(call)
         remoteCommandConfigurationGeneration &+= 1
         let generation = remoteCommandConfigurationGeneration
         // Capacitor resets on main at every navigation. Public removal arrives on the bridge queue.
         if onMain {
+            super.removeAllListeners(call)
             pendingNavigations += 1
             // Calls from the previous page run before this marker.
             (bridge as? CapacitorBridge)?.dispatchQueue.async { [weak self] in self?.finishNavigation() }
         } else {
+            // Same as super, which would also resolve the call before the commands are torn down.
+            eventListeners?.removeAllObjects()
             // Queue teardown before a new registration can observe this generation.
-            DispatchQueue.main.async { self.tearDownAllRemoteCommandTargets() }
+            DispatchQueue.main.async {
+                self.tearDownAllRemoteCommandTargets()
+                call.resolve()
+            }
         }
         remoteCommandGenerationLock.unlock()
         if onMain { tearDownAllRemoteCommandTargets() }
