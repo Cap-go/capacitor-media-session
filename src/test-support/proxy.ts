@@ -481,6 +481,47 @@ async function delayedReset(ios: boolean, during: boolean) {
   assert.deepEqual(expected.slice(-3), [generation - 1, generation - 1, generation]);
 }
 
+// Native resets again while it handles each of the first registrations of one setActionHandler call.
+async function repeatedResets(ios: boolean, resets: number, baseline: boolean) {
+  let generation = 0;
+  let installed = 0;
+  let registrations = 0;
+  let deliveries = 0;
+  const listeners = new Set<string>();
+  const { context } = androidBridge(
+    ({ methodName, callbackId, options }) => {
+      if (methodName === 'addListener') {
+        installed = generation;
+        listeners.add(callbackId);
+      }
+      if (methodName === 'removeListener') listeners.delete(options.callbackId);
+      if (methodName !== 'setActionHandlerListener' && !(ios && methodName === 'setActionHandler')) return;
+      if (registrations++ < resets) {
+        generation++;
+        listeners.clear();
+      }
+      const stamp = Math.min(options.expectedGeneration ?? generation, installed);
+      const data = { generation: stamp, resetGeneration: generation };
+      context.Capacitor.fromNative({ callbackId, success: true, data });
+    },
+    ios ? [] : [{ name: 'setActionHandlerListener', rtype: 'promise' }],
+  );
+  if (ios) {
+    const { methods } = (context.Capacitor as any).PluginHeaders[0];
+    methods.find((method: { name: string }) => method.name === 'setActionHandler').rtype = 'promise';
+  }
+  Object.assign(globalThis, { Capacitor: context.Capacitor });
+  Object.assign(globalThis, ios ? { webkit: { messageHandlers: { bridge: {} } } } : { androidBridge: {} });
+  const { MediaSession } = (baseline ? await import('./released') : await import('../index')) as typeof Plugin;
+  await MediaSession.setActionHandler(play, () => deliveries++);
+  if (baseline) return;
+  assert.equal(registrations, resets + 1);
+  assert.equal(listeners.size, 1);
+  for (const callbackId of listeners)
+    context.Capacitor.fromNative({ callbackId, success: true, save: true, data: play } as object);
+  assert.equal(deliveries, 1);
+}
+
 async function legacyIos(scenario: string) {
   const captured: string[] = [];
   let targets = 0;
@@ -620,5 +661,7 @@ else if (scenario === 'android' || scenario === 'android-direct') await android(
 else if (scenario.startsWith('android-handoff')) await androidHandoff(scenario.endsWith('main'));
 else if (scenario === 'android-bulk-removal') await androidBulkRemoval();
 else if (scenario.startsWith('android-old')) await oldAndroid(scenario.endsWith('main'));
-else if (scenario === 'both') await bothApis(process.argv[3], process.argv[4], process.argv[5]);
+else if (scenario === 'resets') {
+  await repeatedResets(process.argv[3] === 'ios', Number(process.argv[4]), process.argv[5] === 'main');
+} else if (scenario === 'both') await bothApis(process.argv[3], process.argv[4], process.argv[5]);
 else await delayedReset(scenario.startsWith('ios'), scenario.endsWith('during'));

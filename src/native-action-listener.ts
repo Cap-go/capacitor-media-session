@@ -120,8 +120,11 @@ export async function ensureNativeActionListenerWithDispatch(
   options?: { action: MediaSessionAction; enabled: boolean },
 ): Promise<void> {
   // A reset can invalidate either phase. Allow one replacement, never commit a stale registration.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  // A newer generation means that native really was reset again, so that attempt does not count.
+  let known: number;
+  for (let attempt = 0; attempt < 2; attempt += generation > known ? 0 : 1) {
     const listener = subscribe(native, dispatch);
+    known = generation;
     await listener.handle;
     if (listener !== current) continue;
     // Native handles calls in order. Adding the listener first means the answer to register proves

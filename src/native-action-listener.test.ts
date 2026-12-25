@@ -132,6 +132,36 @@ test('repeated resets reject the invalidated replacement without looping', async
   expect(register).toHaveBeenCalledTimes(2);
 });
 
+test('every reset that native reports during a registration allows another attempt', async () => {
+  const { native, handlers } = makeNativeListener();
+  const dispatch = mock(() => undefined);
+  let installed = 0;
+  let reset = 0;
+  const add = native.addListener;
+  native.addListener = mock((name, handler) => {
+    installed = reset;
+    return add(name, handler);
+  });
+  const register = mock(async (expected: number) => {
+    // The second and third resets reach native while it handles a registration.
+    if (reset < 3) {
+      reset++;
+      handlers.clear();
+    }
+    return { generation: Math.min(expected, installed), resetGeneration: reset };
+  });
+  const pending = ensureNativeActionListenerWithDispatch(native, dispatch, register);
+  // The first one is signaled before the listener handle settles.
+  reset = 1;
+  handlers.clear();
+  globalThis.dispatchEvent(Object.assign(new Event('capgoMediaSessionListenersRemoved'), { generation: 1 }));
+  await pending;
+  expect(register.mock.calls).toEqual([[1], [2], [3]]);
+  expect(handlers.size).toBe(1);
+  handlers.forEach((handler) => handler({ action: 'play' }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
+
 test('five native resets release saved callbacks and stale generations leave the latest listener intact', async () => {
   const { native, handlers } = makeNativeListener();
   const dispatch = mock(() => undefined);

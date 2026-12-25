@@ -47,6 +47,19 @@ for (const [platform, js, native, handler, listener] of [
   });
 }
 
+for (const platform of ['ios', 'android']) {
+  for (const js of ['main', 'head']) {
+    for (const resets of [1, 2, 3]) {
+      test(`${resets} native resets during one registration on ${platform} do not reject with ${js} JS`, () => {
+        const script = import.meta.dir + '/test-support/proxy.ts';
+        const result = Bun.spawnSync([process.execPath, script, 'resets', platform, String(resets), js]);
+        expect(result.stderr.toString()).toBe('');
+        expect(result.exitCode).toBe(0);
+      });
+    }
+  }
+}
+
 test('legacy native delivery stays within the released proxy baseline across reset and reload', () => {
   const result = Bun.spawnSync([process.execPath, import.meta.dir + '/test-support/legacy.ts']);
   expect(result.stderr.toString()).toBe('');
