@@ -55,7 +55,8 @@ public class MediaSessionPlugin extends Plugin {
     private long actionListenerGeneration;
     // Navigations whose previous page may still have calls waiting on the plugin thread.
     private int pendingNavigations;
-    private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
+    // The event that receives each registered action. It is chosen at registration and stays until the action is cleared.
+    private final Map<String, String> actionHandlers = new ConcurrentHashMap<>();
     private final Map<String, PluginCall> callbackActionHandlers = new ConcurrentHashMap<>();
 
     private MediaSessionService service;
@@ -335,7 +336,7 @@ public class MediaSessionPlugin extends Plugin {
                 return;
             }
             if (register) {
-                actionHandlers.put(action, Boolean.TRUE);
+                enableAction(action);
                 PluginCall previous = callbackActionHandlers.put(action, call);
                 if (previous != null && previous != call) {
                     previous.release(getBridge());
@@ -377,6 +378,10 @@ public class MediaSessionPlugin extends Plugin {
     @Override
     @PluginMethod(returnType = PluginMethod.RETURN_NONE)
     public synchronized void removeListener(PluginCall call) {
+        if (HANDLER_EVENT.equals(call.getString("eventName")) && actionHandlers.containsValue(HANDLER_EVENT)) {
+            // Still the receiver of a registered action. The next reset removes and releases it.
+            return;
+        }
         super.removeListener(call);
         listenerCalls.remove(call.getString("callbackId"));
     }
@@ -400,13 +405,36 @@ public class MediaSessionPlugin extends Plugin {
             return;
         }
         if (call.getBoolean("enabled", true)) {
-            actionHandlers.put(action, Boolean.TRUE);
+            enableAction(action);
             releaseActionCallback(action);
         } else {
             clearActionHandler(action);
         }
         call.resolve(result);
         updateServiceActionsIfNeeded();
+    }
+
+    /**
+     * Called before public bulk removal. Capacitor's JS drops listener callbacks as soon as it posts
+     * their removal, so the actions must be cleared while those callbacks can still receive a press.
+     */
+    @PluginMethod
+    public synchronized void clearActionHandlers(PluginCall call) {
+        clearActionHandlers();
+        call.resolve();
+        updateServiceActionsIfNeeded();
+    }
+
+    private void clearActionHandlers() {
+        actionHandlers.clear();
+        for (PluginCall callback : callbackActionHandlers.values()) {
+            callback.release(getBridge());
+        }
+        callbackActionHandlers.clear();
+    }
+
+    private void enableAction(String action) {
+        actionHandlers.put(action, hasListeners(HANDLER_EVENT) ? HANDLER_EVENT : LISTENER_EVENT);
     }
 
     private void clearActionHandler(String action) {
@@ -470,11 +498,7 @@ public class MediaSessionPlugin extends Plugin {
         }
         listenerCalls.clear();
         listenerGeneration++;
-        actionHandlers.clear();
-        for (PluginCall callback : callbackActionHandlers.values()) {
-            callback.release(getBridge());
-        }
-        callbackActionHandlers.clear();
+        clearActionHandlers();
         if (removed && getBridge() != null) {
             JSObject data = new JSObject();
             data.put("generation", listenerGeneration);
@@ -484,7 +508,7 @@ public class MediaSessionPlugin extends Plugin {
     }
 
     public boolean hasActionHandler(String action) {
-        return Boolean.TRUE.equals(actionHandlers.get(action));
+        return actionHandlers.containsKey(action);
     }
 
     public void actionCallback(String action) {
@@ -503,8 +527,9 @@ public class MediaSessionPlugin extends Plugin {
             callback.resolve(data);
             return;
         }
-        if (hasActionListeners()) {
-            notifyListeners(hasListeners(HANDLER_EVENT) ? HANDLER_EVENT : LISTENER_EVENT, data);
+        String receiver = actionHandlers.get(action);
+        if (hasListeners(receiver)) {
+            notifyListeners(receiver, data);
             return;
         }
         Log.d(TAG, "No delivery path for action " + action);

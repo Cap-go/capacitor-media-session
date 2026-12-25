@@ -7,6 +7,7 @@ for (const platform of [
   'android-handoff',
   'android-reset',
   'android-direct',
+  'android-bulk-removal',
   'ios-reset',
   'ios-legacy',
   'ios-legacy-passthrough',

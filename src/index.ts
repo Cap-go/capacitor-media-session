@@ -19,6 +19,7 @@ type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler'> &
   ListenerApi & {
     setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void | Registration>;
     setActionHandlerListener(options: NativeActionHandlerOptions): Promise<Registration>;
+    clearActionHandlers?(): Promise<void>;
   };
 
 let web: Promise<MediaSessionWeb> | undefined;
@@ -39,7 +40,12 @@ const MediaSession: MediaSessionPlugin & ListenerApi = {
     const isAndroid = Capacitor.getPlatform() === 'android';
     return runListenerTurn(async () => {
       try {
-        if (isAndroid) await android.reset();
+        if (isAndroid) {
+          // A press must reach its handler until native has cleared the action, so clear actions while
+          // the listener is still installed. Older binaries do not have this method.
+          await MediaSessionNative.clearActionHandlers?.().catch(() => undefined);
+          await android.reset();
+        }
       } finally {
         await removeNativeActionListeners(MediaSessionNative);
       }

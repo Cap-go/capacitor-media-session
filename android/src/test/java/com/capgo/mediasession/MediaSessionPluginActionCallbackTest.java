@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
@@ -204,6 +205,91 @@ public class MediaSessionPluginActionCallbackTest {
         plugin.actionCallback("play", event);
         verify(handler).resolve(event);
         verify(direct, never()).resolve(any(JSObject.class));
+    }
+
+    private static PluginCall handlerListener(MediaSessionPlugin plugin, Bridge bridge) {
+        JSObject options = new JSObject();
+        options.put("eventName", "capgoActionHandler");
+        PluginCall handler = spy(MediaSessionPluginTestCalls.callbackActionCall("handler-listener", options));
+        plugin.addListener(handler);
+        when(bridge.getSavedCall("handler-listener")).thenReturn(handler);
+        return handler;
+    }
+
+    private static void register(MediaSessionPlugin plugin, String action) {
+        JSObject options = new JSObject();
+        options.put("action", action);
+        options.put("expectedGeneration", 0);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
+        assertTrue(plugin.hasActionHandler(action));
+    }
+
+    @Test
+    public void pressDuringBulkRemovalReachesStoredCallback() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        PluginCall direct = addActionListener(plugin);
+        PluginCall handler = handlerListener(plugin, bridge);
+        register(plugin, "play");
+
+        // Bulk removal in JS removes its own listener before it asks native to reset.
+        JSObject remove = new JSObject();
+        remove.put("eventName", "capgoActionHandler");
+        remove.put("callbackId", "handler-listener");
+        plugin.removeListener(MediaSessionPluginTestCalls.listenerCall(remove));
+        JSObject during = new JSObject();
+        plugin.actionCallback("play", during);
+        verify(direct, never()).resolve(any(JSObject.class));
+        verify(handler).resolve(during);
+
+        plugin.removeAllListeners(MediaSessionPluginTestCalls.listenerCall(new JSObject()));
+        assertFalse(plugin.hasActionHandler("play"));
+        verify(bridge).releaseCall(handler);
+        plugin.actionCallback("play", new JSObject());
+        verify(handler).resolve(any(JSObject.class));
+        verify(direct, never()).resolve(any(JSObject.class));
+    }
+
+    @Test
+    public void registrationModeDecidesTheReceiver() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        PluginCall direct = addActionListener(plugin);
+        register(plugin, "play");
+        PluginCall handler = handlerListener(plugin, bridge);
+        register(plugin, "pause");
+        JSObject play = new JSObject();
+        plugin.actionCallback("play", play);
+        JSObject pause = new JSObject();
+        plugin.actionCallback("pause", pause);
+        verify(direct).resolve(play);
+        verify(direct, never()).resolve(pause);
+        verify(handler).resolve(pause);
+        verify(handler, never()).resolve(play);
+    }
+
+    @Test
+    public void clearingActionsKeepsListenersAndReleasesCallbacks() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        PluginCall handler = handlerListener(plugin, bridge);
+        register(plugin, "play");
+        PluginCall callback = olderJsCall("callback", "pause");
+        plugin.setActionHandler(callback);
+        PluginCall clear = spy(MediaSessionPluginTestCalls.listenerCall(new JSObject()));
+        plugin.clearActionHandlers(clear);
+        verify(clear).resolve();
+        assertFalse(plugin.hasActionHandler("play"));
+        assertFalse(plugin.hasActionHandler("pause"));
+        verify(bridge).releaseCall(callback);
+        verify(bridge, never()).releaseCall(handler);
+        register(plugin, "play");
+        JSObject event = new JSObject();
+        plugin.actionCallback("play", event);
+        verify(handler).resolve(event);
     }
 
     @Test
