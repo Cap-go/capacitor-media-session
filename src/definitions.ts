@@ -76,11 +76,17 @@ export interface MediaSessionPlugin {
    * on unregister, listener reset or plugin release. iOS cannot distinguish a later host
    * enable from the plugin's own enable. Enable shared commands before registration
    * to keep them enabled. The plugin removes only its own targets.
+   * Replacing a registered handler keeps the command's current state, so a command the
+   * host disabled in the meantime stays disabled. Pass null and register again to enable
+   * it, unless another instance of this plugin still has the action registered.
    */
   setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void>;
   /**
    * Removes all plugin listeners and clears action registrations. Older iOS binaries
    * keep their native command targets until the app restarts.
+   * In browsers, this clears every action registered through the plugin. The Media Session
+   * API cannot report the current handler, so a handler that other code has since set on
+   * navigator.mediaSession for the same action is cleared too.
    * Call setActionHandler again to resume receiving an action.
    */
   removeAllListeners(): Promise<void>;
