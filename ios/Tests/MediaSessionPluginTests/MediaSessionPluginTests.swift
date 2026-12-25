@@ -63,3 +63,12 @@ final class NowPlayingInfoMutatorTests: XCTestCase {
         XCTAssertEqual(updated[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0.0)
     }
 }
+
+final class MediaSessionTests: XCTestCase {
+    @MainActor
+    func testPluginRegistration() {
+        let plugin = MediaSessionPlugin()
+        XCTAssertEqual(plugin.identifier, "MediaSessionPlugin")
+        XCTAssertEqual(plugin.jsName, "MediaSession")
+    }
+}
