@@ -10,7 +10,7 @@ type Bridge = {
   nativeCallback?(plugin: string, method: string, options: object): void;
 };
 
-type Entry = { registration?: Registration; previous?: Entry };
+type Entry = { registration?: Registration; previous?: Entry; retired?: boolean };
 
 async function release(entry?: Entry) {
   const registration = entry?.registration;
@@ -27,37 +27,58 @@ async function release(entry?: Entry) {
   }
 }
 
-export function legacyAndroidActions(register: LegacyRegister): {
+// Releases an entry and everything it replaced, each at most once.
+async function retire(entry?: Entry) {
+  const releases: Promise<unknown>[] = [];
+  while (entry && !entry.retired) {
+    const { previous } = entry;
+    entry.retired = true;
+    entry.previous = undefined;
+    releases.push(release(entry));
+    entry = previous;
+  }
+  await Promise.all(releases);
+}
+
+export function legacyAndroidActions(
+  register: LegacyRegister,
+  confirm: () => Promise<unknown>,
+): {
   set(options: Options, handler: ActionHandler | null): Promise<void>;
   reset(): Promise<void>;
 } {
   const active = new Map<MediaSessionAction, Entry>();
 
+  // A returned ID only acknowledges posting the call. Native keeps tapping an earlier ID until
+  // it handles that call, so replaced entries stay live until native is known to be past them.
+  async function retireAfterSwitch(entry: Entry) {
+    try {
+      // Native answers plugin calls in posting order, so this reply follows the switch to entry.
+      await confirm();
+      // Keep one predecessor for a tap that raced the switch. The first message on entry retires it.
+      await retire(entry.previous?.previous);
+    } catch {
+      // Without a confirmation the first message on a newer ID still retires the older ones.
+    }
+  }
+
   async function set(options: Options, handler: ActionHandler | null) {
     const { action } = options;
-    const previous = active.get(action);
-    const entry: Entry = { previous };
+    const entry: Entry = { previous: active.get(action) };
     const callback: ActionHandler = (event) => {
-      const latest = active.get(action);
-      if (latest === entry) {
-        // The first message on this ID proves native has switched to it.
-        void release(entry.previous).catch(() => undefined);
-        entry.previous = undefined;
-      } else if (latest?.previous !== entry) return;
+      if (entry.retired) return;
+      // A message on this ID proves native has switched to it.
+      void retire(entry.previous).catch(() => undefined);
       handler?.(event);
     };
     entry.registration = await register(options, handler && callback);
     if (!handler) {
       active.delete(action);
-      await Promise.all([release(previous), release(previous?.previous)]);
+      await retire(entry.previous);
       return;
     }
-    // A returned ID only acknowledges posting the call. Native keeps tapping the
-    // previous ID until it handles that call, so keep one predecessor for the handoff.
     active.set(action, entry);
-    const older = previous?.previous;
-    if (previous) previous.previous = undefined;
-    await release(older);
+    if (entry.previous?.previous && !entry.previous.previous.retired) void retireAfterSwitch(entry);
   }
 
   async function reset() {
@@ -66,7 +87,7 @@ export function legacyAndroidActions(register: LegacyRegister): {
       try {
         await register({ action, enabled: false }, null);
       } finally {
-        await Promise.all([release(entry), release(entry.previous)]);
+        await retire(entry);
       }
     });
     active.clear();

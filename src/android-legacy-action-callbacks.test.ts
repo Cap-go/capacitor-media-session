@@ -5,6 +5,7 @@ import { legacyAndroidActions } from './android-legacy-action-callbacks';
 import type { ActionHandler } from './definitions';
 
 const play = { action: 'play', enabled: true } as const;
+const confirm = async () => undefined;
 
 test('tracks and releases callback IDs through Capacitor.removeListener without fromNative', async () => {
   const scope = globalThis as { Capacitor?: unknown };
@@ -23,7 +24,7 @@ test('tracks and releases callback IDs through Capacitor.removeListener without 
         if (!callback) return '-1';
         stored.add(id);
         return id;
-      });
+      }, confirm);
       await actions.set(play, () => undefined);
       expect(stored.size).toBe(1);
       await actions.set({ ...play, enabled: false }, null);
@@ -45,7 +46,7 @@ test('release invokes handle.remove once and retires the saved callback', async 
     if (!callback) return;
     handles.add(callback);
     return { remove };
-  });
+  }, confirm);
   const handler = mock(() => undefined);
   await actions.set(play, handler);
   expect(handles.size).toBe(1);
@@ -74,7 +75,7 @@ test('legacy registration and callback release serialize per action', async () =
         order.push(3);
       },
     };
-  });
+  }, confirm);
   const set = () => runListenerTurn(() => actions.set(play, () => undefined));
   const pending = [set(), set()];
   expect(order).toEqual([]);
@@ -83,4 +84,28 @@ test('legacy registration and callback release serialize per action', async () =
   expect(order).toEqual([1, 2]);
   latest(play);
   expect(order).toEqual([1, 2, 3]);
+});
+
+test('without a confirmation, earlier callbacks stay live until a newer one delivers', async () => {
+  const released: number[] = [];
+  const callbacks: ActionHandler[] = [];
+  const delivered: number[] = [];
+  const actions = legacyAndroidActions(
+    async (_options, callback) => {
+      if (!callback) return;
+      const index = callbacks.push(callback) - 1;
+      return { remove: () => void released.push(index) };
+    },
+    () => Promise.reject(new Error('not implemented')),
+  );
+  for (let i = 0; i < 4; i++) await actions.set(play, () => delivered.push(i));
+  callbacks[0](play);
+  expect(released).toEqual([]);
+  callbacks[2](play);
+  expect(released.sort()).toEqual([0, 1]);
+  callbacks[0](play);
+  callbacks[3](play);
+  expect(delivered).toEqual([0, 2, 3]);
+  await actions.reset();
+  expect(released.sort()).toEqual([0, 1, 2, 3]);
 });

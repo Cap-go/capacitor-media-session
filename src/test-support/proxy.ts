@@ -120,13 +120,24 @@ async function android(direct: boolean) {
 async function androidHandoff(baseline: boolean) {
   const queue: { callbackId: string; methodName: string }[] = [];
   let installed = '-1';
-  const { calls, context } = androidBridge((message) => queue.push(message));
+  const { calls, context } = androidBridge(
+    (message) => queue.push(message),
+    [{ name: 'getPluginVersion', rtype: 'promise' }],
+  );
   Object.assign(globalThis, { androidBridge: context.androidBridge, Capacitor: context.Capacitor });
   const { MediaSession } = (baseline ? await import('./released') : await import('../index')) as typeof Plugin;
   const deliveries: string[] = [];
   const set = (name: string) => MediaSession.setActionHandler(play, () => deliveries.push(name));
-  const processNative = () => {
-    for (const call of queue.splice(0)) if (call.methodName === 'setActionHandler') installed = call.callbackId;
+  // Android runs plugin calls one at a time, in posting order.
+  const processNative = async () => {
+    for (const { methodName, callbackId } of queue.splice(0)) {
+      if (methodName === 'setActionHandler') installed = callbackId;
+      if (methodName === 'getPluginVersion') {
+        context.Capacitor.fromNative({ callbackId, success: true, data: { version: 'old' } });
+      }
+    }
+    // Let the promises of the answered calls settle.
+    await new Promise((resolve) => setImmediate(resolve));
   };
   const tap = () => {
     if (installed === '-1') return;
@@ -135,34 +146,56 @@ async function androidHandoff(baseline: boolean) {
   const saved = () => [...context.callbacks.values()].filter((entry) => entry.methodName === 'setActionHandler').length;
 
   await set('A');
-  processNative();
+  await processNative();
   await set('B');
   tap();
   assert.deepEqual(deliveries, ['A']);
-  processNative();
+  await processNative();
   tap();
   tap();
   assert.deepEqual(deliveries, ['A', 'B', 'B']);
+  // Two replacements are pending. Native still taps the ID from before both of them.
+  await set('C');
+  await set('D');
+  tap();
+  assert.deepEqual(deliveries.splice(0), ['A', 'B', 'B', 'B']);
+  await processNative();
+  tap();
+  tap();
+  assert.deepEqual(deliveries.splice(0), ['D', 'D']);
   if (baseline) return;
   assert.equal(saved(), 1);
-  // A predecessor that delivered nothing is still bounded, and still released.
+  // Predecessors that delivered nothing are still released once native has moved past them.
   for (let i = 0; i < 50; i++) {
-    await set('unused');
+    await set('E');
+    await processNative();
     assert.equal(saved(), 2);
   }
+  // While native is blocked any earlier ID can still be tapped. It catches up in one go.
+  for (let i = 0; i < 50; i++) await set('F');
+  tap();
+  assert.deepEqual(deliveries.splice(0), ['E']);
+  await processNative();
+  assert.equal(saved(), 2);
+  tap();
+  assert.deepEqual(deliveries.splice(0), ['F']);
+  assert.equal(saved(), 1);
+  // Removal and reset release every pending predecessor at once.
+  for (let i = 0; i < 3; i++) await set('G');
   await MediaSession.setActionHandler(play, null);
   assert.equal(saved(), 0);
   tap(); // Native has not seen the replacements or the disable yet.
-  assert.equal(deliveries.length, 3);
-  processNative();
-  await set('C');
-  processNative();
-  await set('D');
-  assert.equal(saved(), 2);
+  assert.equal(deliveries.length, 0);
+  await processNative();
+  await set('H');
+  await processNative();
+  for (let i = 0; i < 3; i++) await set('I');
+  assert.equal(saved(), 4);
   await MediaSession.removeAllListeners();
   assert.equal(saved(), 0);
   tap();
-  assert.equal(deliveries.length, 3);
+  await processNative();
+  assert.equal(deliveries.length, 0);
   // Every ID that Capacitor stored was released exactly once.
   const used = (name: string) => calls.filter((call: any) => call.methodName === name) as any[];
   const ids = used('setActionHandler').map((call) => call.callbackId);

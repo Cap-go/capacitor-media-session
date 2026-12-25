@@ -24,7 +24,9 @@ type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler'> &
 let web: Promise<MediaSessionWeb> | undefined;
 const loadWeb = () => (web ??= import('./web').then((m) => new m.MediaSessionWeb()));
 const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSession', { web: loadWeb, ios: loadWeb });
-const android = legacyAndroidActions(MediaSessionNative.setActionHandler as LegacyRegister);
+const android = legacyAndroidActions(MediaSessionNative.setActionHandler as LegacyRegister, () =>
+  MediaSessionNative.getPluginVersion(),
+);
 
 const MediaSession: MediaSessionPlugin & ListenerApi = {
   addListener: (event, listener) => runListenerTurn(() => MediaSessionNative.addListener(event, listener)),
