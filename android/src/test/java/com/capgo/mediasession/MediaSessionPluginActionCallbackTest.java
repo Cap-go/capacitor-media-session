@@ -41,10 +41,14 @@ public class MediaSessionPluginActionCallbackTest {
         }
     }
 
-    private PluginCall addActionListener(MediaSessionPlugin plugin) {
+    private PluginCall actionListener() {
         JSObject options = new JSObject();
         options.put("eventName", "actionHandler");
-        PluginCall listener = spy(MediaSessionPluginTestCalls.callbackActionCall("event-listener", options));
+        return spy(MediaSessionPluginTestCalls.callbackActionCall("event-listener", options));
+    }
+
+    private PluginCall addActionListener(MediaSessionPlugin plugin) {
+        PluginCall listener = actionListener();
         plugin.addListener(listener);
         return listener;
     }
@@ -400,6 +404,45 @@ public class MediaSessionPluginActionCallbackTest {
         verify(newListener).resolve(event);
         assertEquals("play", event.getString("action"));
         verify(oldListener, never()).resolve(any(JSObject.class));
+    }
+
+    @Test
+    public void commandAdmittedBeforeResetDoesNotReachListenerAddedAfterIt() throws InterruptedException {
+        class InterleavedPlugin extends MediaSessionPlugin {
+
+            final PluginCall removal = MediaSessionPluginTestCalls.listenerCall(new JSObject());
+            final PluginCall added = actionListener();
+            Thread pluginThread;
+
+            @Override
+            public boolean hasActionHandler(String action) {
+                boolean admitted = super.hasActionHandler(action);
+                if (admitted && pluginThread == null) {
+                    pluginThread = new Thread(() -> {
+                        removeAllListeners(removal);
+                        addListener(added);
+                    });
+                    pluginThread.start();
+                    // Continue once the reset has either finished or has to wait for this delivery.
+                    while (pluginThread.isAlive() && pluginThread.getState() != Thread.State.BLOCKED) {
+                        Thread.onSpinWait();
+                    }
+                }
+                return admitted;
+            }
+        }
+        InterleavedPlugin plugin = new InterleavedPlugin();
+        plugin.setBridge(mock(Bridge.class));
+        PluginCall admitting = addActionListener(plugin);
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
+        JSObject event = new JSObject();
+        plugin.actionCallback("play", event);
+        plugin.pluginThread.join();
+        verify(plugin.added, never()).resolve(any(JSObject.class));
+        verify(admitting).resolve(event);
+        assertFalse(plugin.hasActionHandler("play"));
     }
 
     @Test

@@ -491,7 +491,8 @@ public class MediaSessionPlugin extends Plugin {
         actionCallback(action, new JSObject());
     }
 
-    public void actionCallback(String action, JSObject data) {
+    /** The service calls this on main. A reset runs before or after the whole delivery, never inside it. */
+    public synchronized void actionCallback(String action, JSObject data) {
         if (!hasActionHandler(action)) {
             Log.d(TAG, "No handler for action " + action);
             return;
