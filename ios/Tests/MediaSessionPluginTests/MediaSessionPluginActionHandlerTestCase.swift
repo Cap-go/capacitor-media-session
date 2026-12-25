@@ -17,11 +17,14 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
     lazy var fakePlayCommand = RecordingRemoteCommand(MPRemoteCommandCenter.shared().playCommand)
     lazy var fakePauseCommand = RecordingRemoteCommand(MPRemoteCommandCenter.shared().pauseCommand)
     private var sharedHostTokens: [(RemoteCommandRegistering, Any)] = []
+    private var enabledCommands: [(command: MPRemoteCommand, isEnabled: Bool)] = []
+    private var originalNowPlayingInfo: [String: Any]?
 
     override func setUp() {
         super.setUp()
         receivedActions = []
         sharedHostTokens = []
+        saveSharedMediaState()
         currentPlugin = MediaSessionPlugin()
         plugin.testingRemoteCommandTargetSpy = targetSpy
         plugin.testingRemoteCommandForAction = { [weak self] action in
@@ -45,7 +48,27 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
         sharedHostTokens.removeAll()
         plugin.testingRemoteCommandForAction = nil
         currentPlugin = nil
+        restoreSharedMediaState()
         super.tearDown()
+    }
+
+    // MediaPlayer shares these with every other test in the process.
+    private func saveSharedMediaState() {
+        let center = MPRemoteCommandCenter.shared()
+        let commands = [
+            center.playCommand, center.pauseCommand, center.nextTrackCommand, center.previousTrackCommand,
+            center.skipForwardCommand, center.skipBackwardCommand, center.stopCommand,
+            center.changePlaybackPositionCommand
+        ]
+        enabledCommands = commands.map { ($0, $0.isEnabled) }
+        originalNowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo
+    }
+
+    private func restoreSharedMediaState() {
+        for (command, isEnabled) in enabledCommands {
+            command.isEnabled = isEnabled
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = originalNowPlayingInfo
     }
 
     func addSharedHostTarget(
