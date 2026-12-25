@@ -22,7 +22,10 @@ extension MediaSessionPlugin {
         let expected = stamp ?? generationAtEnqueue
         // Older JS may add its listener after registering, as it could on older binaries.
         let installed = stamp == nil ? generationAtEnqueue : listener
-        DispatchQueue.main.async {
+        #if DEBUG
+        testingSetActionHandlerDidEnqueueHandler?()
+        #endif
+        let applyOnMain = { [self] in
             #if DEBUG
             self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)
             #endif
@@ -34,9 +37,11 @@ extension MediaSessionPlugin {
             }
             call.resolve(["generation": min(expected, installed), "resetGeneration": generation])
         }
-        #if DEBUG
-        testingSetActionHandlerDidEnqueueHandler?()
-        #endif
+        if Thread.isMainThread {
+            applyOnMain()
+        } else {
+            DispatchQueue.main.async(execute: applyOnMain)
+        }
     }
 
     @discardableResult

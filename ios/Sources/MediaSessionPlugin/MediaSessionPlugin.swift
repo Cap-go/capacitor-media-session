@@ -111,7 +111,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             if let capacitorBridge = bridge as? CapacitorBridge {
                 capacitorBridge.dispatchQueue.async { [weak self] in self?.finishNavigation() }
             } else {
-                DispatchQueue.main.async { [weak self] in self?.finishNavigation() }
+                finishNavigation()
             }
         } else {
             // Same as super, which would also resolve the call before the commands are torn down.
