@@ -13,7 +13,6 @@ final class MediaSessionOlderJavaScriptTests: MediaSessionPluginActionHandlerTes
     }
 
     private let delegate = BridgeDelegate()
-    private let webView = WKWebView()
 
     private func makeBridge() -> CapacitorBridge {
         let descriptor = InstanceDescriptor(at: FileManager.default.temporaryDirectory, configuration: nil)
@@ -28,8 +27,12 @@ final class MediaSessionOlderJavaScriptTests: MediaSessionPluginActionHandlerTes
         return bridge
     }
 
+    /// Capacitor's hook ignores its web view. Creating one starts WebKit processes, which can stall
+    /// the main run loop for seconds, and XCTest creates every test case before the first test runs.
     private func navigate(_ bridge: CapacitorBridge) {
-        bridge.webViewDelegationHandler.webView(webView, didStartProvisionalNavigation: nil)
+        let hook = #selector(WKNavigationDelegate.webView(_:didStartProvisionalNavigation:))
+        XCTAssertTrue(bridge.webViewDelegationHandler.responds(to: hook))
+        bridge.webViewDelegationHandler.perform(hook, with: nil, with: nil)
     }
 
     private func olderCall(_ action: String, settled: @escaping (Bool) -> Void) -> CAPPluginCall {
