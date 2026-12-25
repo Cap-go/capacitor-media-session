@@ -10,7 +10,8 @@ type Bridge = {
   nativeCallback?(plugin: string, method: string, options: object): void;
 };
 
-type Entry = { registration?: Registration; previous?: Entry; retired?: boolean };
+// live: native is known to have switched to this entry.
+type Entry = { registration?: Registration; previous?: Entry; retired?: boolean; live?: boolean };
 
 async function release(entry?: Entry) {
   const registration = entry?.registration;
@@ -40,23 +41,41 @@ async function retire(entry?: Entry) {
   await Promise.all(releases);
 }
 
+function retireOlder(entry?: Entry) {
+  const older = entry?.previous;
+  if (entry) entry.previous = undefined;
+  return retire(older);
+}
+
 export function legacyAndroidActions(
   register: LegacyRegister,
   confirm: () => Promise<unknown>,
 ): {
   set(options: Options, handler: ActionHandler | null): Promise<void>;
-  reset(): Promise<void>;
+  reset(removeListeners?: () => Promise<void>): Promise<void>;
 } {
   const active = new Map<MediaSessionAction, Entry>();
 
   // A returned ID only acknowledges posting the call. Native keeps tapping an earlier ID until
   // it handles that call, so replaced entries stay live until native is known to be past them.
   async function retireAfterSwitch(entry: Entry) {
+    // JS messages and taps both pass through Android's main thread. Once JS knows that native uses
+    // base, everything JS posts from then on follows the last tap on anything older.
+    let base = entry.previous;
+    while (base?.previous && !base.live) base = base.previous;
     try {
       // Native answers plugin calls in posting order, so this reply follows the switch to entry.
       await confirm();
-      // Keep one predecessor for a tap that raced the switch. The first message on entry retires it.
-      await retire(entry.previous?.previous);
+      if (entry.retired) return;
+      entry.live = true;
+      await retireOlder(base);
+      // Keep only what native used before these replacements. A tap may still be on its way from there.
+      // The first message on entry retires it. Native only passed through the entries in between.
+      const replaced: Entry[] = [];
+      for (let older = entry.previous; older; older = older.previous) replaced.push(older);
+      entry.previous = replaced.pop();
+      for (const older of replaced) older.previous = undefined;
+      await Promise.all(replaced.map(retire));
     } catch {
       // Without a confirmation the first message on a newer ID still retires the older ones.
     }
@@ -68,7 +87,7 @@ export function legacyAndroidActions(
     const callback: ActionHandler = (event) => {
       if (entry.retired) return;
       // A message on this ID proves native has switched to it.
-      void retire(entry.previous).catch(() => undefined);
+      void retireOlder(entry).catch(() => undefined);
       handler?.(event);
     };
     entry.registration = await register(options, handler && callback);
@@ -78,20 +97,29 @@ export function legacyAndroidActions(
       return;
     }
     active.set(action, entry);
-    if (entry.previous?.previous && !entry.previous.previous.retired) void retireAfterSwitch(entry);
+    if (entry.previous) void retireAfterSwitch(entry);
   }
 
-  async function reset() {
-    // The old plugin keeps a separate action map. Only a dangling callback disables an entry.
-    const pending = Array.from(active, async ([action, entry]) => {
-      try {
-        await register({ action, enabled: false }, null);
-      } finally {
-        await retire(entry);
-      }
-    });
+  async function reset(removeListeners = async () => undefined as void) {
+    const entries = Array.from(active);
     active.clear();
-    await Promise.all(pending);
+    try {
+      // The released wrapper only did this, and its handlers kept receiving taps meanwhile.
+      await removeListeners();
+    } finally {
+      try {
+        // The old plugin keeps a separate action map. Only a dangling callback disables an entry.
+        await Promise.all(entries.map(([action]) => register({ action, enabled: false }, null)));
+        if (entries.length) {
+          // The first answer proves that native has disabled the actions. The second follows any tap
+          // that was still being sent, because this call has to pass through the main thread as well.
+          await removeListeners();
+          await removeListeners();
+        }
+      } finally {
+        await Promise.all(entries.map(([, entry]) => retire(entry)));
+      }
+    }
   }
 
   return { set, reset };

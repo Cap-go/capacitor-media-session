@@ -313,6 +313,92 @@ async function androidBulkRemoval() {
   assert.equal(context.callbacks.size, 0);
 }
 
+// The released Android binary: one handler per action, and no way to clear them. It handles calls on
+// the plugin thread, in posting order. A press runs on the main thread, which JS messages also pass
+// through. So a press that is still being sent when native handles calls that were already posted
+// reaches JS before native can handle anything that JS posts after that.
+async function oldAndroid(baseline: boolean) {
+  const queue: { methodName: string; callbackId: string; options: any }[] = [];
+  let handler = '-1';
+  let handlerAtRemoval = '';
+  const deliveries: string[] = [];
+  const { context } = androidBridge(
+    (message) => queue.push(message),
+    [{ name: 'getPluginVersion', rtype: 'promise' }],
+    false,
+  );
+  Object.assign(globalThis, { androidBridge: context.androidBridge, Capacitor: context.Capacitor });
+  const { MediaSession } = (baseline ? await import('./released') : await import('../index')) as typeof Plugin;
+  const set = (name: string) => MediaSession.setActionHandler(play, () => deliveries.push(name));
+  const saved = () => [...context.callbacks.values()].filter((entry) => entry.methodName === 'setActionHandler').length;
+  const settleJs = () => new Promise((resolve) => setImmediate(resolve));
+
+  // Presses the button right before native handles call number pressAt. Returns whether it had a handler.
+  async function run(pressAt = -1, slow = false) {
+    let pressed = '-1';
+    let sentAfter = Infinity;
+    const send = () => {
+      sentAfter = Infinity;
+      if (pressed !== '-1')
+        context.Capacitor.fromNative({ callbackId: pressed, success: true, save: true, data: play });
+    };
+    await settleJs();
+    for (let handled = 0; queue.length; handled++) {
+      if (handled === pressAt) {
+        pressed = handler;
+        if (slow) sentAfter = handled + queue.length;
+        else send();
+      }
+      const { methodName, callbackId } = queue.shift()!;
+      if (methodName === 'setActionHandler') handler = callbackId;
+      if (methodName === 'removeAllListeners') handlerAtRemoval ||= handler;
+      if (methodName === 'getPluginVersion' || methodName === 'removeAllListeners') {
+        context.Capacitor.fromNative({ callbackId, success: true, data: {} });
+      }
+      await settleJs();
+      if (handled + 1 === sentAfter) send();
+    }
+    return pressed !== '-1';
+  }
+
+  const actual: string[] = [];
+  const expected: string[] = [];
+  const check = (name: string, handlerName: string) => {
+    actual.push(`${name}: ${deliveries.splice(0).join() || 'nobody'}`);
+    expected.push(`${name}: ${handlerName}`);
+  };
+  for (const slow of [false, true]) {
+    const kind = slow ? 'slow press' : 'press';
+    let hadHandler = true;
+    for (let pressAt = 0; hadHandler && pressAt < 6; pressAt++) {
+      await set('A');
+      await run();
+      handlerAtRemoval = '';
+      const removal = MediaSession.removeAllListeners();
+      hadHandler = await run(pressAt, slow);
+      await removal;
+      // Like main, removal itself must find the handler still registered.
+      actual.push(`handler at removal: ${handlerAtRemoval !== '-1'}`);
+      expected.push('handler at removal: true');
+      check(`${kind} before removal call ${pressAt}`, hadHandler ? 'A' : 'nobody');
+      if (!baseline) assert.equal(saved(), 0);
+    }
+    await set('A');
+    await run();
+    await set('B');
+    await set('C');
+    await run(0, slow);
+    check(`${kind} before two replacements`, 'A');
+    await set('D');
+    await run(0, slow);
+    check(`${kind} before the next replacement`, 'C');
+    const removal = MediaSession.removeAllListeners();
+    await run();
+    await removal;
+  }
+  assert.deepEqual(actual, expected);
+}
+
 async function delayedReset(ios: boolean, during: boolean) {
   const active = new Map<string, ActionHandler>();
   let enabled = false;
@@ -533,5 +619,6 @@ else if (scenario === 'web') await web();
 else if (scenario === 'android' || scenario === 'android-direct') await android(scenario === 'android-direct');
 else if (scenario.startsWith('android-handoff')) await androidHandoff(scenario.endsWith('main'));
 else if (scenario === 'android-bulk-removal') await androidBulkRemoval();
+else if (scenario.startsWith('android-old')) await oldAndroid(scenario.endsWith('main'));
 else if (scenario === 'both') await bothApis(process.argv[3], process.argv[4], process.argv[5]);
 else await delayedReset(scenario.startsWith('ios'), scenario.endsWith('during'));

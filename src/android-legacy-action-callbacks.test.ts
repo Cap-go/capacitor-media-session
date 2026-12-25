@@ -109,3 +109,25 @@ test('without a confirmation, earlier callbacks stay live until a newer one deli
   await actions.reset();
   expect(released.sort()).toEqual([0, 1, 2, 3]);
 });
+
+test('a callback that already delivered survives the next replacement for a press on its way', async () => {
+  const saved: ActionHandler[] = [];
+  let answers = 0;
+  const actions = legacyAndroidActions(
+    async (_options, callback) => {
+      if (callback) saved.push(callback);
+      return { remove: () => undefined };
+    },
+    // Native never answers the first question.
+    () => (answers++ ? Promise.resolve() : new Promise(() => undefined)),
+  );
+  const pressed: string[] = [];
+  for (const name of ['A', 'B']) await actions.set(play, () => pressed.push(name));
+  saved[1](play);
+  await actions.set(play, () => pressed.push('C'));
+  await Bun.sleep(0);
+  saved[1](play);
+  saved[0](play);
+  saved[2](play);
+  expect(pressed).toEqual(['B', 'B', 'C']);
+});

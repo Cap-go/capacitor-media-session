@@ -39,16 +39,12 @@ const MediaSession: MediaSessionPlugin & ListenerApi = {
   removeAllListeners() {
     const isAndroid = Capacitor.getPlatform() === 'android';
     return runListenerTurn(async () => {
-      try {
-        if (isAndroid) {
-          // A press must reach its handler until native has cleared the action, so clear actions while
-          // the listener is still installed. Older binaries do not have this method.
-          await MediaSessionNative.clearActionHandlers?.().catch(() => undefined);
-          await android.reset();
-        }
-      } finally {
-        await removeNativeActionListeners(MediaSessionNative);
-      }
+      const removeListeners = () => removeNativeActionListeners(MediaSessionNative);
+      if (!isAndroid) return removeListeners();
+      // A press must reach its handler until native has cleared the action, so clear actions while
+      // the listener is still installed. Older binaries do not have this method.
+      await MediaSessionNative.clearActionHandlers?.().catch(() => undefined);
+      await android.reset(removeListeners);
     });
   },
   async setActionHandler(options, handler) {

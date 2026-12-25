@@ -8,6 +8,7 @@ type Message = { methodName: string; callbackId: string; options: any };
 export function androidBridge(
   native: (message: Message) => void = () => undefined,
   methods: { name: string; rtype?: string }[] = [],
+  answerRemoval = true,
 ): {
   ids: string[];
   calls: object[];
@@ -32,7 +33,8 @@ export function androidBridge(
         calls.push({ methodName, callbackId, options });
         if (methodName === 'setActionHandler') ids.push(callbackId);
         native({ methodName, callbackId, options });
-        if (methodName === 'removeAllListeners') context.Capacitor.fromNative({ callbackId, success: true });
+        if (answerRemoval && methodName === 'removeAllListeners')
+          context.Capacitor.fromNative({ callbackId, success: true });
       },
     },
     Capacitor: {

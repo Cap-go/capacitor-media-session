@@ -8,6 +8,8 @@ for (const platform of [
   'android-reset',
   'android-direct',
   'android-bulk-removal',
+  'android-old-main',
+  'android-old',
   'ios-reset',
   'ios-legacy',
   'ios-legacy-passthrough',
