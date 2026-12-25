@@ -125,7 +125,7 @@ test('a callback that already delivered survives the next replacement for a pres
   for (const name of ['A', 'B']) await actions.set(play, () => pressed.push(name));
   saved[1](play);
   await actions.set(play, () => pressed.push('C'));
-  await Bun.sleep(0);
+  await new Promise((resolve) => setImmediate(resolve));
   saved[1](play);
   saved[0](play);
   saved[2](play);
