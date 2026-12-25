@@ -27,13 +27,14 @@ export function createSimctl(execute = async (...args) => (await executeFile(...
     (await execute('xcrun', ['simctl', ...args], { ...deadline, encoding: 'utf8', signal })).trim();
 }
 
-async function cleanupSimctl(args, timeout = deadline.timeout) {
+export async function cleanupSimctl(args, timeout = deadline.timeout, { detached = true, guardFd } = {}) {
   // execFile doesn't forward detached. Keep cleanup outside the terminal's process group.
+  const stdio = guardFd === undefined ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', guardFd];
   const child = spawn('xcrun', ['simctl', ...args], {
     ...deadline,
     timeout,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    detached,
+    stdio,
   });
   const [[code, signal], stdout, stderr] = await Promise.all([
     once(child, 'close'),
@@ -130,8 +131,25 @@ function disconnectChild(child) {
   }
 }
 
+function destroyGuard(child) {
+  try {
+    child.stdio?.[4]?.destroy?.();
+  } catch {
+    // Ignore stream teardown errors on mock or already-closed children.
+  }
+}
+
 function terminateChild(child) {
-  disconnectChild(child);
+  const hasRealPid = typeof child.pid === 'number' && child.pid > 0;
+  if (hasRealPid) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      // Process group may already be gone or child is not a process group leader.
+    }
+  } else {
+    disconnectChild(child);
+  }
   try {
     if (typeof child.kill === 'function') child.kill('SIGKILL');
   } catch {
@@ -163,20 +181,28 @@ export async function superviseCleanup(
   let child;
   try {
     // Keep command timers and subsequent delete alive even if the runner is killed.
+    // fd 4 is a lifetime pipe inherited only by supervisor cleanupSimctl grandchildren.
     child = forkProcess(scriptUrl, {
       detached: true,
       execArgv: [],
       serialization: 'advanced',
-      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc', 'pipe'],
     });
   } catch (error) {
     return runFallback(error.message);
   }
 
+  child.stdio?.[4]?.on?.('error', () => {});
+  child.stdio?.[4]?.resume?.();
+  const hasGuardPipe = Boolean(child.stdio?.[4]);
+
   let spawned = false;
   let ready = false;
   let started = false;
   let result;
+  let exited = false;
+  let exitCode;
+  let exitSignal;
   let closed = false;
   let closeCode;
   let closeSignal;
@@ -201,6 +227,16 @@ export async function superviseCleanup(
       waiters.add(check);
     });
   };
+  const terminateAndConfirmClosed = async (timeout) => {
+    terminateChild(child);
+    if (closed || !hasGuardPipe) {
+      disconnectChild(child);
+      return true;
+    }
+    const stopped = await waitUntil(() => closed, timeout);
+    disconnectChild(child);
+    return stopped;
+  };
 
   const onSpawn = () => {
     spawned = true;
@@ -224,6 +260,12 @@ export async function superviseCleanup(
     disconnected = true;
     notify();
   };
+  const onExit = (code, signal) => {
+    exited = true;
+    exitCode = code;
+    exitSignal = signal;
+    notify();
+  };
   const onClose = (code, signal) => {
     closed = true;
     closeCode = code;
@@ -235,6 +277,7 @@ export async function superviseCleanup(
     child.off('message', onMessage);
     child.off('error', onError);
     child.off('disconnect', onDisconnect);
+    child.off('exit', onExit);
     child.off('close', onClose);
     if (!closed) child.on('error', () => {});
   };
@@ -243,9 +286,11 @@ export async function superviseCleanup(
   child.on('message', onMessage);
   child.on('error', onError);
   child.on('disconnect', onDisconnect);
+  child.once('exit', onExit);
   child.once('close', onClose);
 
   const readyLimit = Math.min(startupTimeout, waitTimeout);
+  const closeLimit = Math.min(closeTimeout, waitTimeout);
   const readyInTime = await waitUntil(
     () => (spawned && ready) || closed || disconnected || Boolean(lastError),
     readyLimit,
@@ -259,12 +304,14 @@ export async function superviseCleanup(
           ? 'IPC disconnected before ready'
           : 'timed out waiting for ready');
     terminateChild(child);
+    destroyGuard(child);
     detachListeners();
     return runFallback(reason);
   }
 
   if (!child.connected) {
     terminateChild(child);
+    destroyGuard(child);
     detachListeners();
     return runFallback('IPC disconnected before sending device');
   }
@@ -295,20 +342,27 @@ export async function superviseCleanup(
   if (sendError) {
     if (!started) {
       terminateChild(child);
+      destroyGuard(child);
       detachListeners();
       return runFallback(sendError.message);
     }
     lastError ??= sendError;
   }
 
-  const finishedInTime = await waitUntil(() => result !== undefined || closed || Boolean(lastError), waitTimeout);
+  const finishedInTime = await waitUntil(
+    () => result !== undefined || exited || closed || Boolean(lastError),
+    waitTimeout,
+  );
   if (!finishedInTime) {
     if (!started) {
-      terminateChild(child);
+      const stopped = await terminateAndConfirmClosed(closeLimit);
+      destroyGuard(child);
       detachListeners();
-      return runFallback('timed out before starting cleanup');
+      if (stopped) return runFallback('timed out before starting cleanup');
+      throw new Error('Simulator cleanup process timed out');
     }
     disconnectChild(child);
+    destroyGuard(child);
     try {
       child.unref?.();
     } catch {
@@ -317,37 +371,42 @@ export async function superviseCleanup(
     detachListeners();
     throw new Error('Simulator cleanup process timed out');
   }
-  if (result === undefined && !started) {
-    const reason =
-      lastError?.message ??
-      (closed ? `exited before starting cleanup (${closeSignal ?? closeCode})` : 'failed before starting cleanup');
-    terminateChild(child);
-    detachListeners();
-    return runFallback(reason);
-  }
-
-  if (result !== undefined && !closed) {
-    const closedInTime = await waitUntil(() => closed, Math.min(closeTimeout, waitTimeout));
-    if (!closedInTime) terminateChild(child);
-  }
-  if (result !== undefined) {
-    detachListeners();
-    if (closeCode === 0 || !closed) return result;
-    return [...result, new Error(`Simulator cleanup process failed (${closeSignal ?? closeCode})`)];
-  }
-  if (!closed) {
+  if (result === undefined) {
+    if (exited || closed || !started) {
+      const stopped = await terminateAndConfirmClosed(closeLimit);
+      destroyGuard(child);
+      detachListeners();
+      const status = exitSignal ?? exitCode ?? closeSignal ?? closeCode;
+      const reason = lastError?.message ?? `exited without result (${status})`;
+      if (stopped) return runFallback(reason);
+      throw lastError ?? new Error(`Simulator cleanup process failed (${status})`);
+    }
     disconnectChild(child);
+    destroyGuard(child);
     try {
       child.unref?.();
     } catch {
       // Ignore unref failures on mock children.
     }
+    detachListeners();
+    throw lastError;
   }
+
+  if (!closed) {
+    const closedInTime = await waitUntil(() => closed, closeLimit);
+    if (!closedInTime) terminateChild(child);
+  }
+  destroyGuard(child);
   detachListeners();
-  throw lastError ?? new Error(`Simulator cleanup process failed (${closeSignal ?? closeCode})`);
+  if (closeCode === 0 || !closed) return result;
+  return [...result, new Error(`Simulator cleanup process failed (${closeSignal ?? closeCode})`)];
 }
 
-export async function cleanupDevice({ udid, shouldShutdown, runtimeId, name, before }, cleanup = cleanupSimctl) {
+export async function cleanupDevice(
+  { udid, shouldShutdown, runtimeId, name, before },
+  cleanup = cleanupSimctl,
+  outcome = {},
+) {
   const errors = [];
   if (!udid) {
     try {
@@ -361,10 +420,13 @@ export async function cleanupDevice({ udid, shouldShutdown, runtimeId, name, bef
       console.error(`Could not locate "${name}" for cleanup: ${error.message}`);
     }
   }
+  outcome.udid = udid;
+  outcome.deleted = false;
   if (udid) {
     for (const command of shouldShutdown ? ['shutdown', 'delete'] : ['delete']) {
       try {
         await cleanup([command, udid]);
+        if (command === 'delete') outcome.deleted = true;
       } catch (error) {
         errors.push(error);
       }

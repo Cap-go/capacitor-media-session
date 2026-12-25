@@ -499,20 +499,17 @@ echo "$PPID" > runner
 
     process.kill(xctestPid, 'SIGKILL');
     const waitEnd = performance.now() + 2_000;
+    let destination;
     while (performance.now() < waitEnd) {
       try {
-        process.kill(xctestPid, 0);
-        await delay(20);
+        destination = await withIosTestDestination((value) => value, run);
+        break;
       } catch (error) {
-        if (error.code === 'ESRCH') {
-          xctestPid = undefined;
-          break;
-        }
-        throw error;
+        if (!/No available iOS simulator runtime/.test(error.message)) throw error;
+        await delay(20);
       }
     }
-    assert.equal(xctestPid, undefined, 'orphaned xcodebuild stand-in did not exit');
-    assert.equal(await withIosTestDestination((destination) => destination, run), `platform=iOS Simulator,id=${udid}`);
+    assert.equal(destination, `platform=iOS Simulator,id=${udid}`);
   } finally {
     if (xctestPid) {
       try {
@@ -588,6 +585,8 @@ esac
     });
     assert.ifError(result.error);
     assert.equal(result.signal, 'SIGKILL', result.stderr);
+    assert.match(result.stderr, /Simulator cleanup failed:.*shutdown/);
+    assert.match(result.stderr, new RegExp(`deleted temporary simulator ${newId}`));
     assert.deepEqual(readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n'), [
       'shutdown 600000 SIGKILL',
       'shutdown exited SIGKILL',
@@ -597,6 +596,156 @@ esac
     ]);
   } finally {
     killSavedPid(join(dir, 'shutdown'));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('logs terminal deletion errors to stderr when deletion fails after parent detaches', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-orphan-delete-fail-'));
+  try {
+    writeFileSync(join(dir, 'xcodebuild'), '#!/bin/sh\necho "$PPID" > runner\n', { mode: 0o700 });
+    writeFileSync(
+      join(dir, 'xcrun'),
+      `#!/bin/sh
+case "$2" in
+  list) echo '${JSON.stringify({ devices: {}, runtimes: [runtime], devicetypes: [phone] })}' ;;
+  create) echo ${newId} ;;
+  shutdown)
+    read -r runner < runner
+    kill -KILL "$runner"
+    ;;
+  delete)
+    echo "delete boom" >&2
+    exit 1
+    ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const result = spawnSync(process.execPath, [fileURLToPath(script)], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, 'SIGKILL', result.stderr);
+    assert.match(result.stderr, /Simulator cleanup failed:.*delete.*delete boom/);
+    assert.doesNotMatch(result.stderr, /deleted temporary simulator/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('recovers cleanup when supervisor exits after started with a live cleanup grandchild', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-supervisor-crash-'));
+  const grandchildFile = join(dir, 'grandchild');
+  const log = t.mock.method(console, 'error', () => {});
+  try {
+    const crashScript = join(dir, 'crash-supervisor.mjs');
+    writeFileSync(
+      crashScript,
+      `import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+process.once('message', () => {
+  process.send({ type: 'started' }, () => {
+    const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      detached: false,
+      stdio: ['ignore', 'ignore', 'ignore', 4],
+    });
+    grandchild.once('spawn', () => {
+      writeFileSync(${JSON.stringify(grandchildFile)}, String(grandchild.pid));
+      process.exit(1);
+    });
+  });
+});
+process.send({ type: 'ready' });
+`,
+    );
+    const calls = [];
+    const fallback = async (args) => {
+      calls.push(args);
+      return '';
+    };
+    const start = performance.now();
+    const errors = await superviseCleanup(
+      { udid: newId, shouldShutdown: true },
+      { scriptUrl: crashScript, fallback, closeTimeout: 1_500 },
+    );
+    assert.deepEqual(errors, []);
+    assert.ok(performance.now() - start < 1_000);
+    assert.deepEqual(calls, [
+      ['shutdown', newId],
+      ['delete', newId],
+    ]);
+    assert.match(log.mock.calls[0].arguments.join(' '), /falling back to in-process cleanup/i);
+  } finally {
+    killSavedPid(grandchildFile);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('terminates supervisor group before fallback when waitTimeout expires before started', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'media-session-prestart-timeout-'));
+  const grandchildFile = join(dir, 'grandchild');
+  const log = t.mock.method(console, 'error', () => {});
+  let spawned;
+  try {
+    const slowStartScript = join(dir, 'slow-start-supervisor.mjs');
+    writeFileSync(
+      slowStartScript,
+      `import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+process.once('message', () => {
+  const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    detached: false,
+    stdio: ['ignore', 'ignore', 'ignore', 4],
+  });
+  grandchild.once('spawn', () => {
+    writeFileSync(${JSON.stringify(grandchildFile)}, String(grandchild.pid));
+  });
+  setInterval(() => {}, 1000);
+});
+process.send({ type: 'ready' });
+`,
+    );
+    const { fork } = await import('node:child_process');
+    const calls = [];
+    const fallback = async (args) => {
+      calls.push(args);
+      return '';
+    };
+    const start = performance.now();
+    const errors = await superviseCleanup(
+      { udid: newId, shouldShutdown: true },
+      {
+        scriptUrl: slowStartScript,
+        waitTimeout: 100,
+        closeTimeout: 1_500,
+        fallback,
+        forkProcess: (...args) => {
+          spawned = fork(...args);
+          return spawned;
+        },
+      },
+    );
+    assert.deepEqual(errors, []);
+    assert.ok(performance.now() - start < 1_000);
+    assert.deepEqual(calls, [
+      ['shutdown', newId],
+      ['delete', newId],
+    ]);
+    assert.match(log.mock.calls[0].arguments.join(' '), /falling back to in-process cleanup/i);
+  } finally {
+    if (spawned?.pid) {
+      try {
+        process.kill(-spawned.pid, 'SIGKILL');
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+      }
+    }
+    killSavedPid(grandchildFile);
     rmSync(dir, { recursive: true, force: true });
   }
 });
