@@ -8,9 +8,9 @@ type ActionListenerRegistration = {
   addListener(eventName: string, listenerFunc: ActionHandler): Promise<ListenerHandle>;
 };
 
+// Oldest first, the order in which native installed them.
 type LegacyListener = {
-  latest: Promise<ListenerHandle>;
-  previous?: Promise<ListenerHandle>;
+  handles: Promise<ListenerHandle>[];
   delivered?: boolean;
 };
 
@@ -26,9 +26,8 @@ let generation = 0;
 let bridge: ActionListenerRegistration | undefined;
 let current: Subscription | undefined;
 
-async function releaseLegacy(listener?: LegacyListener) {
-  await (await listener?.latest)?.remove();
-  await (await listener?.previous)?.remove();
+async function release(handles: Promise<ListenerHandle>[] = []) {
+  await Promise.all(handles.map(async (handle) => (await handle).remove()));
 }
 
 async function resetNativeActionListeners(): Promise<void> {
@@ -36,7 +35,7 @@ async function resetNativeActionListeners(): Promise<void> {
   current = undefined;
   actionHandlers.clear();
   if (listener?.legacy) {
-    await Promise.all([...listener.legacy.values()].map(releaseLegacy));
+    await Promise.all([...listener.legacy.values()].map(({ handles }) => release(handles)));
   } else {
     await (await listener?.handle)?.remove();
   }
@@ -72,19 +71,14 @@ function listen(native: ActionListenerRegistration, dispatch: ActionHandler) {
       return;
     }
     const active = current.legacy.get(event.action);
-    if (active?.previous === handle) {
-      active.delivered = true;
-      dispatch(event);
-    } else if (active?.latest === handle) {
-      // Capacitor iOS visits listeners in installation order. The first message on
-      // the new ID proves it is live. Its older sibling may already have delivered it.
-      if (active.previous) {
-        void active.previous.then((old) => old.remove()).catch(() => undefined);
-        active.previous = undefined;
-        if (active.delivered) return;
-      }
-      dispatch(event);
-    }
+    const index = active?.handles.indexOf(handle) ?? -1;
+    if (!active || index < 0) return;
+    // Capacitor iOS visits listeners in installation order. A message on a newer ID proves
+    // it is live, and an older ID may already have delivered the same press.
+    const repeated = index > 0 && active.delivered;
+    void release(active.handles.splice(0, index)).catch(() => undefined);
+    active.delivered = true;
+    if (!repeated) dispatch(event);
   });
   return handle;
 }
@@ -106,6 +100,18 @@ function subscribe(native: ActionListenerRegistration, dispatch: ActionHandler):
   return subscription;
 }
 
+async function addLegacyListener(subscription: Subscription, action: MediaSessionAction, dispatch: ActionHandler) {
+  const next = listen(subscription.native, dispatch);
+  const handle = await next;
+  if (subscription !== current || !subscription.legacy) {
+    await handle.remove();
+    return;
+  }
+  const active = subscription.legacy.get(action);
+  if (active) active.handles.push(next);
+  else subscription.legacy.set(action, { handles: [next] });
+}
+
 export async function ensureNativeActionListenerWithDispatch(
   native: ActionListenerRegistration,
   dispatch: ActionHandler,
@@ -118,6 +124,10 @@ export async function ensureNativeActionListenerWithDispatch(
     const listener = subscribe(native, dispatch);
     await listener.handle;
     if (listener !== current) continue;
+    // Native handles calls in order. Adding the listener first means the answer to register proves
+    // it is installed, which is needed before an ID is dropped or a new action gets its first press.
+    const early = options?.enabled && listener.legacy && listener.legacy.get(options.action)?.handles.length !== 1;
+    if (early) await addLegacyListener(listener, options.action, dispatch);
     const result = await register(generation);
     // A held signal may have retired this listener while native was reporting a
     // newer reset. Use the newest stamp for the replacement even in that case.
@@ -131,25 +141,25 @@ export async function ensureNativeActionListenerWithDispatch(
       if (result?.generation !== undefined) generation = result.generation;
       else if (requireStampedListener && options) {
         const { action, enabled } = options;
-        // Old iOS silently clears listeners. Rebind only the requested action after native
-        // settles, keeping callback IDs for pending events on other actions intact.
+        // Old iOS silently clears listeners. Rebind only the requested action, keeping
+        // callback IDs for pending events on other actions intact.
         const first = !listener.legacy;
-        listener.legacy ??= new Map([[action, { latest: listener.handle }]]);
-        const previous = listener.legacy.get(action);
+        listener.legacy ??= new Map([[action, { handles: [listener.handle] }]]);
+        const active = listener.legacy.get(action);
         if (!enabled) {
           listener.legacy.delete(action);
-          await releaseLegacy(previous);
-        } else if (!first) {
-          const next = listen(native, dispatch);
-          const handle = await next;
-          if (listener !== current) {
-            await handle.remove();
-            continue;
+          await release(active?.handles);
+        } else if (active) {
+          active.delivered = false;
+          // The oldest ID stays until a newer one delivers, however many replacements finish
+          // first. Main's listener keeps its ID in the same way. The IDs in between are not needed:
+          // native had the oldest one installed all along, or lost it in a reset, and by now has
+          // sent everything addressed before the newest was installed.
+          await release(active.handles.splice(1, active.handles.length - 2));
+          if (!first && !early) {
+            await addLegacyListener(listener, action, dispatch);
+            if (listener !== current) continue;
           }
-          // A JS handle only acknowledges posting addListener. Keep one predecessor
-          // for in-flight events, even when replacements outpace native delivery.
-          listener.legacy.set(action, { latest: next, previous: previous?.latest });
-          await (await previous?.previous)?.remove();
         }
       }
       return;
