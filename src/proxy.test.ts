@@ -49,6 +49,17 @@ for (const [platform, js, native, handler, listener] of [
 
 for (const platform of ['ios', 'android']) {
   for (const js of ['main', 'head']) {
+    test(`remove() on the promise from addListener removes the listener on ${platform} with ${js} JS`, () => {
+      const script = import.meta.dir + '/test-support/proxy.ts';
+      const result = Bun.spawnSync([process.execPath, script, 'promise-remove', platform, js]);
+      expect(result.stderr.toString()).toBe('');
+      expect(result.exitCode).toBe(0);
+    });
+  }
+}
+
+for (const platform of ['ios', 'android']) {
+  for (const js of ['main', 'head']) {
     for (const resets of [1, 2, 3]) {
       test(`${resets} native resets during one registration on ${platform} do not reject with ${js} JS`, () => {
         const script = import.meta.dir + '/test-support/proxy.ts';

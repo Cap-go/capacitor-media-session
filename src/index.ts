@@ -30,7 +30,16 @@ const android = legacyAndroidActions(MediaSessionNative.setActionHandler as Lega
 );
 
 const MediaSession: MediaSessionPlugin & ListenerApi = {
-  addListener: (event, listener) => runListenerTurn(() => MediaSessionNative.addListener(event, listener)),
+  addListener(event, listener) {
+    const handle = runListenerTurn(() => MediaSessionNative.addListener(event, listener));
+    // Capacitor 9 still puts a deprecated remove() on the promise itself. The queue returns its own
+    // promise, so add it here as well.
+    const remove = async () => {
+      console.warn(`Using addListener() without 'await' is deprecated.`);
+      await (await handle).remove();
+    };
+    return Object.assign(handle, { remove });
+  },
   setMetadata: (options) => MediaSessionNative.setMetadata(options),
   setPlaybackState: (options) => MediaSessionNative.setPlaybackState(options),
   setPositionState: (options) => MediaSessionNative.setPositionState(options),

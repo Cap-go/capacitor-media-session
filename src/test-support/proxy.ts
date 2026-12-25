@@ -522,6 +522,62 @@ async function repeatedResets(ios: boolean, resets: number, baseline: boolean) {
   assert.equal(deliveries, 1);
 }
 
+// Capacitor 9 still puts a deprecated remove() on the promise that addListener returns.
+async function promiseRemove(platform: string, baseline: boolean) {
+  const listeners = new Set<string>();
+  const { context } = androidBridge(({ methodName, callbackId, options }) => {
+    if (methodName === 'addListener') listeners.add(callbackId);
+    if (methodName === 'removeListener') listeners.delete(options.callbackId);
+  });
+  Object.assign(globalThis, { Capacitor: context.Capacitor });
+  Object.assign(
+    globalThis,
+    platform === 'ios' ? { webkit: { messageHandlers: { bridge: {} } } } : { androidBridge: {} },
+  );
+  const warnings: string[] = [];
+  console.warn = (message: string) => warnings.push(message);
+  const { MediaSession } = (baseline ? await import('./released') : await import('../index')) as typeof Plugin;
+  const pressed: string[] = [];
+  const press = () => {
+    for (const callbackId of listeners)
+      context.Capacitor.fromNative({ callbackId, success: true, save: true, data: play } as object);
+  };
+  type Removable = ReturnType<typeof MediaSession.addListener> & { remove(): Promise<void> };
+  const add = (name: string) => MediaSession.addListener('actionHandler', () => pressed.push(name)) as Removable;
+  const attempt = async (name: string, remove: () => Promise<void>) => {
+    const outcome = await Promise.resolve()
+      .then(remove)
+      .then(
+        () => 'removed',
+        (error) => String(error),
+      );
+    return `${name}: ${outcome}, ${listeners.size} still registered`;
+  };
+  const results: string[] = [];
+  const kept = add('kept');
+  await kept;
+  press();
+  results.push(await attempt('kept promise', () => kept.remove()));
+  // Nothing has been posted to native yet at this point.
+  const unsettled = add('unsettled');
+  results.push(await attempt('unsettled promise', () => unsettled.remove()));
+  const handle = await add('awaited');
+  press();
+  results.push(await attempt('awaited handle', () => handle.remove()));
+  press();
+  results.push(`presses: ${pressed}`, ...warnings);
+  const warning = `Using addListener() without 'await' is deprecated.`;
+  assert.deepEqual(results, [
+    'kept promise: removed, 0 still registered',
+    'unsettled promise: removed, 0 still registered',
+    'awaited handle: removed, 0 still registered',
+    'presses: kept,awaited',
+    warning,
+    warning,
+  ]);
+  assert.equal(context.callbacks.size, 0);
+}
+
 async function legacyIos(scenario: string) {
   const captured: string[] = [];
   let targets = 0;
@@ -661,6 +717,7 @@ else if (scenario === 'android' || scenario === 'android-direct') await android(
 else if (scenario.startsWith('android-handoff')) await androidHandoff(scenario.endsWith('main'));
 else if (scenario === 'android-bulk-removal') await androidBulkRemoval();
 else if (scenario.startsWith('android-old')) await oldAndroid(scenario.endsWith('main'));
+else if (scenario === 'promise-remove') await promiseRemove(process.argv[3], process.argv[4] === 'main');
 else if (scenario === 'resets') {
   await repeatedResets(process.argv[3] === 'ios', Number(process.argv[4]), process.argv[5] === 'main');
 } else if (scenario === 'both') await bothApis(process.argv[3], process.argv[4], process.argv[5]);
