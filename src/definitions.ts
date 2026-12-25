@@ -61,10 +61,15 @@ export interface MediaSessionPlugin {
    * Older Android binaries can retain callbacks after a native listener reset.
    *
    * The current JS wrapper stamps native registrations with the listener generation.
-   * Updated binaries treat unstamped calls from older JS or direct bridge clients as
-   * generation zero. After a listener reset or navigation, those calls cannot register
-   * actions, even with a new listener. This prevents queued calls from a previous
-   * WebView from enabling actions. Use the current wrapper to register again.
+   * Older JS running on an updated binary, for example after a live update rollback,
+   * sends no stamp and can still register actions on every page load. Unstamped calls
+   * that a previous page queued before a navigation are rejected. A call that the
+   * previous page sends while the next page is already loading cannot be told apart
+   * without a stamp and is accepted, as on older binaries.
+   *
+   * On updated Android binaries, this handler is the only one called for an action.
+   * A direct "actionHandler" listener is not also called. On iOS, that listener keeps
+   * receiving every enabled action, in addition to this handler.
    *
    * On iOS, the plugin leaves a command's enabled state alone if it was already enabled
    * at first registration. Otherwise the plugin enables it and restores it to disabled

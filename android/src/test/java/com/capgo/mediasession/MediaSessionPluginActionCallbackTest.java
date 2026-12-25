@@ -83,6 +83,152 @@ public class MediaSessionPluginActionCallbackTest {
         }
     }
 
+    /** Runs bridge calls and markers in posting order, like Capacitor's single plugin thread. */
+    private static final class PluginThread {
+
+        private final java.util.ArrayDeque<Runnable> queue = new java.util.ArrayDeque<>();
+        final Bridge bridge = mock(Bridge.class);
+
+        PluginThread() {
+            doAnswer((invocation) -> queue.add(invocation.getArgument(0)))
+                .when(bridge)
+                .execute(any(Runnable.class));
+        }
+
+        void post(Runnable call) {
+            queue.add(call);
+        }
+
+        void drain() {
+            while (!queue.isEmpty()) {
+                queue.remove().run();
+            }
+        }
+    }
+
+    /** Exactly what JS released before this change sends: no enabled flag and no generation. */
+    private static PluginCall olderJsCall(String callbackId, String action) {
+        JSObject options = new JSObject();
+        options.put("action", action);
+        return spy(MediaSessionPluginTestCalls.callbackActionCall(callbackId, options));
+    }
+
+    @Test
+    public void olderJsRegistersOnFirstLoadAndAfterRollback() {
+        PluginThread thread = new PluginThread();
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        plugin.setBridge(thread.bridge);
+        // The first load, a reload, then a second navigation before the plugin thread catches up.
+        for (int resets : new int[] { 1, 1, 2 }) {
+            for (int i = 0; i < resets; i++) {
+                plugin.removeAllListeners();
+            }
+            assertFalse(plugin.hasActionHandler("play"));
+            PluginCall call = olderJsCall("page", "play");
+            thread.post(() -> plugin.setActionHandler(call));
+            thread.drain();
+            assertTrue(plugin.hasActionHandler("play"));
+            verify(call, never()).reject(any(String.class));
+            JSObject event = new JSObject();
+            plugin.actionCallback("play", event);
+            verify(call).resolve(event);
+        }
+        PluginCall remove = olderJsCall(PluginCall.CALLBACK_ID_DANGLING, "play");
+        plugin.setActionHandler(remove);
+        assertFalse(plugin.hasActionHandler("play"));
+    }
+
+    @Test
+    public void olderJsCallQueuedByPreviousPageStaysRejected() {
+        PluginThread thread = new PluginThread();
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        plugin.setBridge(thread.bridge);
+        PluginCall stale = olderJsCall("old-page", "pause");
+        PluginCall current = olderJsCall("new-page", "play");
+        thread.post(() -> plugin.setActionHandler(stale));
+        plugin.removeAllListeners();
+        thread.post(() -> plugin.setActionHandler(current));
+        thread.drain();
+        assertFalse(plugin.hasActionHandler("pause"));
+        assertFalse(stale.isKeptAlive());
+        verify(stale).reject("Stale media session callback generation");
+        assertTrue(plugin.hasActionHandler("play"));
+    }
+
+    @Test
+    public void olderJsRegistersAgainRightAfterItsOwnPublicRemoval() {
+        PluginThread thread = new PluginThread();
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        plugin.setBridge(thread.bridge);
+        PluginCall call = olderJsCall("page", "play");
+        thread.post(() -> plugin.removeAllListeners(MediaSessionPluginTestCalls.listenerCall(new JSObject())));
+        thread.post(() -> plugin.setActionHandler(call));
+        thread.drain();
+        assertTrue(plugin.hasActionHandler("play"));
+    }
+
+    @Test
+    public void unstampedListenerRegistrationWorksBeforeItsListenerAfterNavigation() {
+        PluginThread thread = new PluginThread();
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        plugin.setBridge(thread.bridge);
+        plugin.removeAllListeners();
+        thread.drain();
+        JSObject options = new JSObject();
+        options.put("action", "play");
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(options));
+        PluginCall listener = addActionListener(plugin);
+        JSObject event = new JSObject();
+        plugin.actionCallback("play", event);
+        verify(listener).resolve(event);
+    }
+
+    @Test
+    public void handlerDeliveryDoesNotAlsoCallDirectListener() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        plugin.setBridge(mock(Bridge.class));
+        PluginCall direct = addActionListener(plugin);
+        JSObject options = new JSObject();
+        options.put("eventName", "capgoActionHandler");
+        PluginCall handler = spy(MediaSessionPluginTestCalls.callbackActionCall("handler-listener", options));
+        plugin.addListener(handler);
+        JSObject play = new JSObject();
+        play.put("action", "play");
+        play.put("expectedGeneration", 0);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(play));
+        JSObject event = new JSObject();
+        plugin.actionCallback("play", event);
+        verify(handler).resolve(event);
+        verify(direct, never()).resolve(any(JSObject.class));
+    }
+
+    @Test
+    public void handlerListenerAloneIsStampedAndSignalsReset() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        Bridge bridge = mock(Bridge.class);
+        plugin.setBridge(bridge);
+        plugin.removeAllListeners();
+        JSObject options = new JSObject();
+        options.put("eventName", "capgoActionHandler");
+        plugin.addListener(MediaSessionPluginTestCalls.callbackActionCall("handler-listener", options));
+        JSObject play = new JSObject();
+        play.put("action", "play");
+        play.put("expectedGeneration", 1);
+        plugin.setActionHandlerListener(MediaSessionPluginTestCalls.listenerCall(play));
+        assertTrue(plugin.hasActionHandler("play"));
+        plugin.removeAllListeners();
+        verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved", "{\"generation\":2}");
+    }
+
+    @Test
+    public void navigationBeforeCapacitorSavesListenerDoesNotLeaveItSaved() {
+        MediaSessionPlugin plugin = new MediaSessionPlugin();
+        PluginCall listener = addActionListener(plugin);
+        plugin.removeAllListeners();
+        // Bridge.callPluginMethod saves the call after addListener returns only if it is kept alive.
+        assertFalse(listener.isKeptAlive());
+    }
+
     @Test
     public void unstampedOldListenerRegistrationCannotAdoptCurrentGeneration() {
         MediaSessionPlugin plugin = new MediaSessionPlugin();
@@ -268,6 +414,7 @@ public class MediaSessionPluginActionCallbackTest {
         addActionListener(plugin);
         plugin.removeAllListeners();
         verify(bridge).triggerWindowJSEvent("capgoMediaSessionListenersRemoved", "{\"generation\":3}");
+        verify(bridge, org.mockito.Mockito.times(3)).execute(any(Runnable.class));
         org.mockito.Mockito.verifyNoMoreInteractions(bridge);
     }
 

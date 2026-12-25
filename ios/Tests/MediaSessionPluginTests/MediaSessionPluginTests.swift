@@ -72,3 +72,36 @@ final class MediaSessionTests: XCTestCase {
         XCTAssertEqual(plugin.jsName, "MediaSession")
     }
 }
+
+@MainActor
+final class MediaSessionPublicationTests: MediaSessionPluginActionHandlerTestCase {
+    func testMetadataIsPublishedAndThenCleared() {
+        let center = MPNowPlayingInfoCenter.default()
+        let original = center.nowPlayingInfo
+        defer { center.nowPlayingInfo = original }
+        center.nowPlayingInfo = nil
+
+        call("setMetadata", ["title": "Episode 1", "artist": "Podcast", "album": "Season 1"])
+        call("setPlaybackState", ["playbackState": "playing"])
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Episode 1")
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String, "Podcast")
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyAlbumTitle] as? String, "Season 1")
+
+        call("setMetadata", [:])
+        XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyTitle])
+        XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyArtist])
+        XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyAlbumTitle])
+        XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1.0)
+    }
+
+    private func call(_ method: String, _ options: [String: Any]) {
+        var resolved = false
+        let call = makePluginCall(
+            callbackId: method, methodName: method, options: options,
+            success: { _, _ in resolved = true }, error: { _ in XCTFail("\(method) failed") }
+        )
+        plugin.perform(NSSelectorFromString(method + ":"), with: call)
+        drainMainQueue()
+        XCTAssertTrue(resolved)
+    }
+}

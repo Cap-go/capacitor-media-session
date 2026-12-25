@@ -35,6 +35,10 @@ public class MediaSessionPlugin extends Plugin {
 
     private static final String TAG = "CapgoMediaSession";
 
+    // Used only by this plugin's JS wrapper, so handler calls do not reach an app's own actionHandler listener.
+    private static final String HANDLER_EVENT = "capgoActionHandler";
+    private static final String LISTENER_EVENT = "actionHandler";
+
     private boolean startServiceOnlyDuringPlayback = true;
 
     private String title = "";
@@ -49,6 +53,8 @@ public class MediaSessionPlugin extends Plugin {
     private final Map<String, PluginCall> listenerCalls = new HashMap<>();
     private long listenerGeneration;
     private long actionListenerGeneration;
+    // Navigations whose previous page may still have calls waiting on the plugin thread.
+    private int pendingNavigations;
     private final Map<String, Boolean> actionHandlers = new ConcurrentHashMap<>();
     private final Map<String, PluginCall> callbackActionHandlers = new ConcurrentHashMap<>();
 
@@ -321,7 +327,7 @@ public class MediaSessionPlugin extends Plugin {
         }
         // Validate after setKeepAlive so a reset during callback preparation also wins.
         synchronized (this) {
-            if (options.optLong("expectedGeneration", 0) != listenerGeneration) {
+            if (requestedGeneration(options) != listenerGeneration) {
                 call.setKeepAlive(false);
                 if (!PluginCall.CALLBACK_ID_DANGLING.equals(call.getCallbackId())) {
                     call.reject("Stale media session callback generation");
@@ -342,10 +348,26 @@ public class MediaSessionPlugin extends Plugin {
         }
     }
 
+    /**
+     * JS released before generations existed sends no stamp. Every page load resets the bridge, so
+     * such a call belongs to the current page unless it was already queued when that page started.
+     */
+    private long requestedGeneration(JSObject options) {
+        if (options.has("expectedGeneration")) {
+            return options.optLong("expectedGeneration", 0);
+        }
+        return pendingNavigations == 0 ? listenerGeneration : 0;
+    }
+
+    private boolean hasActionListeners() {
+        return hasListeners(HANDLER_EVENT) || hasListeners(LISTENER_EVENT);
+    }
+
     @Override
     @PluginMethod(returnType = PluginMethod.RETURN_NONE)
     public synchronized void addListener(PluginCall call) {
-        if ("actionHandler".equals(call.getString("eventName"))) {
+        String event = call.getString("eventName");
+        if (HANDLER_EVENT.equals(event) || LISTENER_EVENT.equals(event)) {
             actionListenerGeneration = listenerGeneration;
         }
         super.addListener(call);
@@ -367,11 +389,13 @@ public class MediaSessionPlugin extends Plugin {
             return;
         }
 
-        long expected = call.getData().optLong("expectedGeneration", 0);
+        long expected = requestedGeneration(call.getData());
+        // Only stamped callers install their listener first and retry when it is stale.
+        long installed = call.getData().has("expectedGeneration") ? actionListenerGeneration : expected;
         JSObject result = new JSObject();
-        result.put("generation", Math.min(expected, actionListenerGeneration));
+        result.put("generation", Math.min(expected, installed));
         result.put("resetGeneration", listenerGeneration);
-        if (expected != listenerGeneration || actionListenerGeneration != listenerGeneration) {
+        if (expected != listenerGeneration || installed != listenerGeneration) {
             call.resolve(result);
             return;
         }
@@ -418,14 +442,32 @@ public class MediaSessionPlugin extends Plugin {
                 listener.release(getBridge());
             }
         }
-        removeAllListeners();
+        resetListeners();
         call.resolve();
     }
 
+    /** Capacitor calls this on every navigation, including the first page load. */
     @Override
     public synchronized void removeAllListeners() {
-        boolean removed = hasListeners("actionHandler");
+        resetListeners();
+        pendingNavigations++;
+        if (getBridge() != null) {
+            // Plugin calls share this queue. Calls from the previous page run before this marker.
+            getBridge().execute(() -> {
+                synchronized (this) {
+                    pendingNavigations--;
+                }
+            });
+        }
+    }
+
+    private void resetListeners() {
+        boolean removed = hasActionListeners();
         super.removeAllListeners();
+        for (PluginCall listener : listenerCalls.values()) {
+            // Capacitor saves a call after addListener returns. Do not let it save a removed listener.
+            listener.setKeepAlive(false);
+        }
         listenerCalls.clear();
         listenerGeneration++;
         actionHandlers.clear();
@@ -460,8 +502,8 @@ public class MediaSessionPlugin extends Plugin {
             callback.resolve(data);
             return;
         }
-        if (hasListeners("actionHandler")) {
-            notifyListeners("actionHandler", data);
+        if (hasActionListeners()) {
+            notifyListeners(hasListeners(HANDLER_EVENT) ? HANDLER_EVENT : LISTENER_EVENT, data);
             return;
         }
         Log.d(TAG, "No delivery path for action " + action);

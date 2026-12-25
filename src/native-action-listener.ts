@@ -1,9 +1,11 @@
+import { Capacitor } from '@capacitor/core';
+
 import { actionHandlers } from './action-handler-state';
 import type { ActionHandler, MediaSessionAction } from './definitions';
 
 type ListenerHandle = { remove: () => Promise<void> };
 type ActionListenerRegistration = {
-  addListener(eventName: 'actionHandler', listenerFunc: ActionHandler): Promise<ListenerHandle>;
+  addListener(eventName: string, listenerFunc: ActionHandler): Promise<ListenerHandle>;
 };
 
 type LegacyListener = {
@@ -61,7 +63,10 @@ export async function removeNativeActionListeners(
 }
 
 function listen(native: ActionListenerRegistration, dispatch: ActionHandler) {
-  const handle = native.addListener('actionHandler', (event) => {
+  // Android delivers handler calls on their own event, so an app's actionHandler listener is
+  // not called as well. Older Android never emits either event. iOS binaries only emit actionHandler.
+  const eventName = Capacitor.getPlatform() === 'android' ? 'capgoActionHandler' : 'actionHandler';
+  const handle = native.addListener(eventName, (event) => {
     if (!current?.legacy) {
       if (current?.handle === handle) dispatch(event);
       return;

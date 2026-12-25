@@ -20,6 +20,8 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     var actionTargetTokens: [String: RemoteCommandTarget] = [:]
     var metadataRequestGeneration: UInt64 = 0
     private var remoteCommandConfigurationGeneration: UInt64 = 0
+    // Navigations whose previous page may still have calls waiting on the bridge queue.
+    private var pendingNavigations = 0
     private let remoteCommandGenerationLock = NSLock()
 
     #if DEBUG
@@ -33,6 +35,13 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         remoteCommandGenerationLock.lock()
         defer { remoteCommandGenerationLock.unlock() }
         return (actionListenerGeneration, remoteCommandConfigurationGeneration)
+    }
+
+    /// True while calls that the previous page queued may still be running.
+    var isNavigating: Bool {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        return pendingNavigations > 0
     }
 
     #if DEBUG
@@ -76,6 +85,12 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         resetListeners(call, onMain: Thread.isMainThread)
     }
 
+    private func finishNavigation() {
+        remoteCommandGenerationLock.lock()
+        pendingNavigations -= 1
+        remoteCommandGenerationLock.unlock()
+    }
+
     func resetListeners(_ call: CAPPluginCall, onMain: Bool) {
         remoteCommandGenerationLock.lock()
         let removed = hasListeners("actionHandler")
@@ -89,8 +104,13 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         super.removeAllListeners(call)
         remoteCommandConfigurationGeneration &+= 1
         let generation = remoteCommandConfigurationGeneration
-        // Queue teardown before a new registration can observe this generation.
-        if !onMain {
+        // Capacitor resets on main at every navigation. Public removal arrives on the bridge queue.
+        if onMain {
+            pendingNavigations += 1
+            // Calls from the previous page run before this marker.
+            (bridge as? CapacitorBridge)?.dispatchQueue.async { [weak self] in self?.finishNavigation() }
+        } else {
+            // Queue teardown before a new registration can observe this generation.
             DispatchQueue.main.async { self.tearDownAllRemoteCommandTargets() }
         }
         remoteCommandGenerationLock.unlock()

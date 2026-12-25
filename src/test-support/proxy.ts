@@ -69,13 +69,23 @@ async function android(direct: boolean) {
   }
   for (let i = 0; i <= 5; i++) {
     await MediaSession.setActionHandler(play, () => deliveries.push(i));
+    // Only the immediate predecessor stays, and only until the new ID gets its first message.
+    const predecessors = i ? ['setActionHandler'] : [];
+    assert.deepEqual(
+      [...context.callbacks.values()].map((entry) => entry.methodName),
+      ['addListener', ...predecessors, 'setActionHandler'],
+    );
+    retired.slice(0, -1).forEach((callback) => callback(play));
+    ids.slice(0, -2).forEach(tap);
+    assert.equal(deliveries.length, i);
+    tap(ids[i]);
     assert.deepEqual(
       [...context.callbacks.values()].map((entry) => entry.methodName),
       ['addListener', 'setActionHandler'],
     );
     assert.equal(context.callbacks.size, 2);
     retired.forEach((callback) => callback(play));
-    ids.forEach(tap);
+    ids.slice(0, -1).forEach(tap);
     assert.deepEqual(
       deliveries,
       Array.from({ length: i + 1 }, (_, index) => index),
@@ -104,6 +114,108 @@ async function android(direct: boolean) {
   await MediaSession.removeAllListeners();
   assert.equal(context.callbacks.size, 0);
   console.log(JSON.stringify(calls));
+}
+
+// Old native handles calls after JS has moved on. Until then it taps the previous callback ID.
+async function androidHandoff(baseline: boolean) {
+  const queue: { callbackId: string; methodName: string }[] = [];
+  let installed = '-1';
+  const { calls, context } = androidBridge((message) => queue.push(message));
+  Object.assign(globalThis, { androidBridge: context.androidBridge, Capacitor: context.Capacitor });
+  const { MediaSession } = (baseline ? await import('./released') : await import('../index')) as typeof Plugin;
+  const deliveries: string[] = [];
+  const set = (name: string) => MediaSession.setActionHandler(play, () => deliveries.push(name));
+  const processNative = () => {
+    for (const call of queue.splice(0)) if (call.methodName === 'setActionHandler') installed = call.callbackId;
+  };
+  const tap = () => {
+    if (installed === '-1') return;
+    context.Capacitor.fromNative({ callbackId: installed, success: true, save: true, data: play });
+  };
+  const saved = () => [...context.callbacks.values()].filter((entry) => entry.methodName === 'setActionHandler').length;
+
+  await set('A');
+  processNative();
+  await set('B');
+  tap();
+  assert.deepEqual(deliveries, ['A']);
+  processNative();
+  tap();
+  tap();
+  assert.deepEqual(deliveries, ['A', 'B', 'B']);
+  if (baseline) return;
+  assert.equal(saved(), 1);
+  // A predecessor that delivered nothing is still bounded, and still released.
+  for (let i = 0; i < 50; i++) {
+    await set('unused');
+    assert.equal(saved(), 2);
+  }
+  await MediaSession.setActionHandler(play, null);
+  assert.equal(saved(), 0);
+  tap(); // Native has not seen the replacements or the disable yet.
+  assert.equal(deliveries.length, 3);
+  processNative();
+  await set('C');
+  processNative();
+  await set('D');
+  assert.equal(saved(), 2);
+  await MediaSession.removeAllListeners();
+  assert.equal(saved(), 0);
+  tap();
+  assert.equal(deliveries.length, 3);
+  // Every ID that Capacitor stored was released exactly once.
+  const used = (name: string) => calls.filter((call: any) => call.methodName === name) as any[];
+  const ids = used('setActionHandler').map((call) => call.callbackId);
+  assert.deepEqual(
+    used('removeListener')
+      .map((call) => call.options.callbackId)
+      .filter((id) => ids.includes(id))
+      .sort(),
+    ids.filter((id) => id !== '-1').sort(),
+  );
+}
+
+// One app that passes a handler and also listens to actionHandler itself.
+async function bothApis(platform: string, js: string, native: string) {
+  const ios = platform === 'ios';
+  const updated = native === 'updated';
+  const listeners = new Map<string, string>();
+  let direct = '';
+  let targets = 0;
+  const reply = (callbackId: string, data?: object, save = false) =>
+    context.Capacitor.fromNative({ callbackId, success: true, save, data });
+  // Mirrors addListener, setActionHandlerListener and actionCallback in MediaSessionPlugin.java.
+  const receive = ({ methodName, callbackId, options }: { methodName: string; callbackId: string; options: any }) => {
+    if (methodName === 'addListener') listeners.set(callbackId, options.eventName);
+    if (methodName === 'removeListener') listeners.delete(options.callbackId);
+    if (methodName === 'setActionHandler' && !ios) direct = callbackId;
+    if (methodName === 'setActionHandlerListener' || (methodName === 'setActionHandler' && ios)) {
+      targets = updated ? 1 : targets + 1;
+      reply(callbackId, updated ? { generation: 0, resetGeneration: 0 } : undefined);
+    }
+  };
+  const { context } = androidBridge(
+    receive,
+    !ios && updated ? [{ name: 'setActionHandlerListener', rtype: 'promise' }] : [],
+  );
+  if (ios) {
+    const { methods } = (context.Capacitor as any).PluginHeaders[0];
+    methods.find((method: { name: string }) => method.name === 'setActionHandler').rtype = 'promise';
+  }
+  Object.assign(globalThis, { Capacitor: context.Capacitor });
+  Object.assign(globalThis, ios ? { webkit: { messageHandlers: { bridge: {} } } } : { androidBridge: {} });
+  const { MediaSession } = (js === 'main' ? await import('./released') : await import('../index')) as typeof Plugin;
+  let handler = 0;
+  let listener = 0;
+  await MediaSession.addListener('actionHandler', () => listener++);
+  await MediaSession.setActionHandler(play, () => handler++);
+  if (direct) reply(direct, play, true);
+  else {
+    const events = [...listeners.values()];
+    const event = !ios && events.includes('capgoActionHandler') ? 'capgoActionHandler' : 'actionHandler';
+    for (let i = 0; i < targets; i++) for (const [id, name] of listeners) if (name === event) reply(id, play, true);
+  }
+  console.log(JSON.stringify({ handler, listener }));
 }
 
 async function delayedReset(ios: boolean, during: boolean) {
@@ -324,4 +436,6 @@ const scenario = process.argv[2];
 if (scenario.startsWith('ios-legacy')) await legacyIos(scenario);
 else if (scenario === 'web') await web();
 else if (scenario === 'android' || scenario === 'android-direct') await android(scenario === 'android-direct');
+else if (scenario.startsWith('android-handoff')) await androidHandoff(scenario.endsWith('main'));
+else if (scenario === 'both') await bothApis(process.argv[3], process.argv[4], process.argv[5]);
 else await delayedReset(scenario.startsWith('ios'), scenario.endsWith('during'));

@@ -11,13 +11,17 @@ extension MediaSessionPlugin {
         }
 
         let enabled = call.getBool("enabled") ?? true
-        let (installed, generationAtEnqueue) = listenerSnapshot()
+        let (listener, generationAtEnqueue) = listenerSnapshot()
         let stamp = call.getInt("expectedGeneration").flatMap(UInt64.init(exactly:))
-        guard stamp != nil || generationAtEnqueue == 0 else {
-            call.reject("expectedGeneration is required after a listener reset")
+        // JS released before generations existed sends no stamp. Every page load resets the bridge, so
+        // such a call belongs to the current page unless it was already queued when that page started.
+        guard stamp != nil || !isNavigating else {
+            call.reject("Stale media session registration from a previous page")
             return
         }
-        let expected = stamp ?? 0
+        let expected = stamp ?? generationAtEnqueue
+        // Older JS may add its listener after registering, as it could on older binaries.
+        let installed = stamp == nil ? generationAtEnqueue : listener
         DispatchQueue.main.async {
             #if DEBUG
             self.testingWillApplySetActionHandlerOnMain?(generationAtEnqueue)

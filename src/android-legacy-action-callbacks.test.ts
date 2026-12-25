@@ -64,8 +64,10 @@ test('legacy registration and callback release serialize per action', async () =
   const blocked = new Promise<void>((resolve) => {
     releaseFirst = resolve;
   });
-  const actions = legacyAndroidActions(async () => {
+  let latest!: ActionHandler;
+  const actions = legacyAndroidActions(async (_options, callback) => {
     if (!order.length) await blocked;
+    latest = callback!;
     order.push(order.length + 1);
     return {
       remove() {
@@ -78,6 +80,7 @@ test('legacy registration and callback release serialize per action', async () =
   expect(order).toEqual([]);
   releaseFirst();
   await Promise.all(pending);
-  expect(order.slice(0, 2)).toEqual([1, 2]);
+  expect(order).toEqual([1, 2]);
+  latest(play);
   expect(order).toEqual([1, 2, 3]);
 });

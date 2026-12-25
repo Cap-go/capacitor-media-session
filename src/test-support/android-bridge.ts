@@ -3,7 +3,12 @@ import { runInNewContext } from 'node:vm';
 
 import type { ActionHandler } from '../definitions';
 
-export function androidBridge(): {
+type Message = { methodName: string; callbackId: string; options: any };
+
+export function androidBridge(
+  native: (message: Message) => void = () => undefined,
+  methods: { name: string; rtype?: string }[] = [],
+): {
   ids: string[];
   calls: object[];
   context: {
@@ -26,6 +31,7 @@ export function androidBridge(): {
         const { methodName, callbackId, options } = JSON.parse(json);
         calls.push({ methodName, callbackId, options });
         if (methodName === 'setActionHandler') ids.push(callbackId);
+        native({ methodName, callbackId, options });
         if (methodName === 'removeAllListeners') context.Capacitor.fromNative({ callbackId, success: true });
       },
     },
@@ -38,6 +44,7 @@ export function androidBridge(): {
             { name: 'removeListener' },
             { name: 'removeAllListeners', rtype: 'promise' },
             { name: 'setActionHandler', rtype: 'callback' },
+            ...methods,
           ],
         },
       ],
