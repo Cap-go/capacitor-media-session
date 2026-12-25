@@ -17,12 +17,14 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     var nowPlayingInfo: [String: Any] = [:]
-    var actionTargetTokens: [String: RemoteCommandTarget] = [:]
+    // Changes only on main and under remoteCommandGenerationLock. Reads off main need the lock.
+    private(set) var actionTargetTokens: [String: RemoteCommandTarget] = [:]
     var metadataRequestGeneration: UInt64 = 0
     private var remoteCommandConfigurationGeneration: UInt64 = 0
     // Navigations whose previous page may still have calls waiting on the bridge queue.
     private var pendingNavigations = 0
-    private let remoteCommandGenerationLock = NSLock()
+    // Not recursive. Also guards Capacitor's listener table, which has no lock of its own.
+    let remoteCommandGenerationLock = NSLock()
 
     #if DEBUG
     internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
@@ -35,6 +37,16 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         remoteCommandGenerationLock.lock()
         defer { remoteCommandGenerationLock.unlock() }
         return (actionListenerGeneration, remoteCommandConfigurationGeneration)
+    }
+
+    /// Returns the target that was registered before. Call on main.
+    @discardableResult
+    func replaceActionTarget(for action: String, with target: RemoteCommandTarget?) -> RemoteCommandTarget? {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        let previous = actionTargetTokens[action]
+        actionTargetTokens[action] = target
+        return previous
     }
 
     /// True while calls that the previous page queued may still be running.
@@ -79,6 +91,12 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         if call.getString("eventName") == "actionHandler" {
             actionListenerGeneration = remoteCommandConfigurationGeneration
         }
+    }
+
+    override public func removeListener(_ call: CAPPluginCall) {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        super.removeListener(call)
     }
 
     override public func removeAllListeners(_ call: CAPPluginCall) {

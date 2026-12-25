@@ -60,7 +60,10 @@ extension MediaSessionPlugin {
         RemoteCommandOwnership.acquire(command)
         let registration = UUID()
         let handler: (MPRemoteCommandEvent?) -> MPRemoteCommandHandlerStatus = { [weak self] event in
-            guard self?.actionTargetTokens[action]?.registration == registration else { return .commandFailed }
+            // MediaPlayer does not document which thread this runs on.
+            guard let listeners = self?.actionListeners(for: action, registration: registration) else {
+                return .commandFailed
+            }
             var data: [String: Any] = ["action": action]
             if action == "seekto" {
                 guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
@@ -68,18 +71,29 @@ extension MediaSessionPlugin {
                 }
                 data["seekTime"] = positionEvent.positionTime
             }
-            self?.notifyListeners("actionHandler", data: data)
+            // Like notifyListeners, but that reads the listener table without the lock.
+            for listener in listeners {
+                listener.resolve(data)
+            }
             return .success
         }
         let target = RemoteCommandTarget(command: command, registration: registration, handler: handler)
-        actionTargetTokens[action] = target
+        replaceActionTarget(for: action, with: target)
         #if DEBUG
         testingRemoteCommandTargetSpy?.recordAdd(action: action, token: target.token)
         #endif
     }
 
+    /// The listeners to call for a command, or nil if its registration is gone. Safe on any thread.
+    func actionListeners(for action: String, registration: UUID) -> [CAPPluginCall]? {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        guard actionTargetTokens[action]?.registration == registration else { return nil }
+        return getListeners("actionHandler") ?? []
+    }
+
     func removeActionTarget(for action: String) {
-        guard let target = actionTargetTokens.removeValue(forKey: action) else { return }
+        guard let target = replaceActionTarget(for: action, with: nil) else { return }
         target.remove()
         #if DEBUG
         testingRemoteCommandTargetSpy?.recordRemove(action: action, token: target.token)
