@@ -105,10 +105,11 @@ class MediaSessionPluginActionHandlerTestCase: XCTestCase {
             callbackId: "set-action-\(action)-\(UUID().uuidString)",
             methodName: "setActionHandler",
             options: ["action": action, "enabled": true, "expectedGeneration": Int(expectedGeneration)],
-            success: { result, _ in
+            // A registration can settle after its test has already failed and released its plugin.
+            success: { [plugin] result, _ in
                 let payload = result?.data as? [String: Any]
                 XCTAssertEqual(payload?["generation"] as? UInt64, expectedGeneration)
-                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, self.plugin.listenerSnapshot().reset)
+                XCTAssertEqual(payload?["resetGeneration"] as? UInt64, plugin.listenerSnapshot().reset)
                 settled.fulfill()
             },
             error: { _ in
