@@ -253,6 +253,7 @@ async function bothApis(platform: string, js: string, native: string) {
 
 // Presses the button right before native handles each call that public removal makes.
 async function androidBulkRemoval() {
+  const queue: { methodName: string; callbackId: string; options: any }[] = [];
   const listeners = new Map<string, string>();
   let enabled = false;
   let removing = false;
@@ -261,28 +262,29 @@ async function androidBulkRemoval() {
   let direct = 0;
   const reply = (callbackId: string, data?: object, save = false) =>
     context.Capacitor.fromNative({ callbackId, success: true, save, data });
+  const receive = ({ methodName, callbackId, options }: (typeof queue)[number]) => {
+    if (removing && enabled) {
+      presses++;
+      for (const [id, event] of listeners) if (event === 'capgoActionHandler') reply(id, play, true);
+    }
+    if (methodName === 'addListener') listeners.set(callbackId, options.eventName);
+    // Native keeps the internal listener until its actions are cleared.
+    if (methodName === 'removeListener' && !enabled) listeners.delete(options.callbackId);
+    if (methodName === 'setActionHandlerListener') {
+      enabled = options.enabled;
+      reply(callbackId, { generation: 0, resetGeneration: 0 });
+    }
+    if (methodName === 'clearActionHandlers') {
+      enabled = false;
+      reply(callbackId);
+    }
+    if (methodName === 'removeAllListeners') {
+      enabled = false;
+      listeners.clear();
+    }
+  };
   const { context } = androidBridge(
-    ({ methodName, callbackId, options }) => {
-      if (removing && enabled) {
-        presses++;
-        for (const [id, event] of listeners) if (event === 'capgoActionHandler') reply(id, play, true);
-      }
-      if (methodName === 'addListener') listeners.set(callbackId, options.eventName);
-      // Native keeps the internal listener until its actions are cleared.
-      if (methodName === 'removeListener' && !enabled) listeners.delete(options.callbackId);
-      if (methodName === 'setActionHandlerListener') {
-        enabled = options.enabled;
-        reply(callbackId, { generation: 0, resetGeneration: 0 });
-      }
-      if (methodName === 'clearActionHandlers') {
-        enabled = false;
-        reply(callbackId);
-      }
-      if (methodName === 'removeAllListeners') {
-        enabled = false;
-        listeners.clear();
-      }
-    },
+    (message) => queue.push(message),
     [
       { name: 'setActionHandlerListener', rtype: 'promise' },
       { name: 'clearActionHandlers', rtype: 'promise' },
@@ -290,10 +292,20 @@ async function androidBulkRemoval() {
   );
   Object.assign(globalThis, { androidBridge: context.androidBridge, Capacitor: context.Capacitor });
   const { MediaSession } = await import('../index');
-  await MediaSession.addListener('actionHandler', () => direct++);
-  await MediaSession.setActionHandler(play, () => handler++);
+  // Native handles one call at a time, after JS has done everything it can without an answer.
+  const run = async (work: Promise<unknown>) => {
+    const settleJs = () => new Promise((resolve) => setImmediate(resolve));
+    await settleJs();
+    while (queue.length) {
+      receive(queue.shift()!);
+      await settleJs();
+    }
+    await work;
+  };
+  await run(MediaSession.addListener('actionHandler', () => direct++));
+  await run(MediaSession.setActionHandler(play, () => handler++));
   removing = true;
-  await MediaSession.removeAllListeners();
+  await run(MediaSession.removeAllListeners());
   assert.ok(presses > 0);
   assert.deepEqual({ handler, direct }, { handler: presses, direct: 0 });
   assert.equal(enabled, false);
