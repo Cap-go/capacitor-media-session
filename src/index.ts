@@ -13,9 +13,10 @@ type Registration = { generation: number; resetGeneration?: number };
 type NativeActionHandlerOptions = ActionHandlerOptions & { enabled: boolean; expectedGeneration: number };
 type ListenerApi = {
   addListener(eventName: 'actionHandler', listenerFunc: ActionHandler): Promise<{ remove: () => Promise<void> }>;
+  removeAllListeners(): Promise<void>;
 };
 
-type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler'> &
+type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler' | 'removeAllListeners'> &
   ListenerApi & {
     setActionHandler(options: ActionHandlerOptions, handler: ActionHandler | null): Promise<void | Registration>;
     setActionHandlerListener(options: NativeActionHandlerOptions): Promise<Registration>;
@@ -24,7 +25,36 @@ type NativeMediaSessionPlugin = Omit<MediaSessionPlugin, 'setActionHandler'> &
 
 let web: Promise<MediaSessionWeb> | undefined;
 const loadWeb = () => (web ??= import('./web').then((m) => new m.MediaSessionWeb()));
-const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSession', { web: loadWeb, ios: loadWeb });
+let iosWeb: Promise<NativeMediaSessionPlugin> | undefined;
+const loadIosWeb = () =>
+  (iosWeb ??= loadWeb().then((instance) => {
+    let generation = 0;
+    return {
+      addListener: (eventName, listenerFunc) => instance.addListener(eventName, listenerFunc),
+      setMetadata: (options) => instance.setMetadata(options),
+      setPlaybackState: (options) => instance.setPlaybackState(options),
+      setPositionState: (options) => instance.setPositionState(options),
+      getPluginVersion: () => instance.getPluginVersion(),
+      getDiagnosticState: () => instance.getDiagnosticState(),
+      async setActionHandler(options, handler) {
+        await instance.setActionHandler(options, handler);
+        return { generation };
+      },
+      async setActionHandlerListener() {
+        throw Object.assign(new Error('setActionHandlerListener is not implemented on web.'), {
+          code: 'UNIMPLEMENTED',
+        });
+      },
+      async removeAllListeners() {
+        generation++;
+        await instance.removeAllListeners();
+      },
+    };
+  }));
+const MediaSessionNative = registerPlugin<NativeMediaSessionPlugin>('MediaSession', {
+  web: loadWeb,
+  ios: loadIosWeb,
+});
 const android = legacyAndroidActions(MediaSessionNative.setActionHandler as LegacyRegister, () =>
   MediaSessionNative.getPluginVersion(),
 );

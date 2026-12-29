@@ -89,7 +89,7 @@ export interface MediaSessionPlugin {
    * navigator.mediaSession for the same action is cleared too.
    * Call setActionHandler again to resume receiving an action.
    */
-  removeAllListeners(): Promise<void>;
+  removeAllListeners?(): Promise<void>;
   /**
    * Updates position state for the active media session.
    */
