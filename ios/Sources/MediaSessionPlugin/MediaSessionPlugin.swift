@@ -16,40 +16,184 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getDiagnosticState", returnType: CAPPluginReturnPromise)
     ]
 
-    private var nowPlayingInfo: [String: Any] = [:]
-    private var registeredCommands: Set<String> = []
+    var nowPlayingInfo: [String: Any] = [:]
+    // Changes only on main and under remoteCommandGenerationLock. Reads off main need the lock.
+    private(set) var actionTargetTokens: [String: RemoteCommandTarget] = [:]
+    var metadataRequestGeneration: UInt64 = 0
+    private var remoteCommandConfigurationGeneration: UInt64 = 0
+    // Navigations whose previous page may still have calls waiting on the bridge queue.
+    private var pendingNavigations = 0
+    // Not recursive. Also guards Capacitor's listener table, which has no lock of its own.
+    let remoteCommandGenerationLock = NSLock()
+
+    #if DEBUG
+    internal var testingRemoteCommandTargetSpy: TestingRemoteCommandTargetSpy?
+    internal var testingSetActionHandlerDidEnqueueHandler: (() -> Void)?
+    internal var testingWillApplySetActionHandlerOnMain: ((UInt64) -> Void)?
+    internal var testingRemoteCommandForAction: ((String) -> RemoteCommandRegistering?)?
+    #endif
+
+    func listenerSnapshot() -> (installed: UInt64, reset: UInt64) {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        return (actionListenerGeneration, remoteCommandConfigurationGeneration)
+    }
+
+    /// Returns the target that was registered before. Call on main.
+    @discardableResult
+    func replaceActionTarget(for action: String, with target: RemoteCommandTarget?) -> RemoteCommandTarget? {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        let previous = actionTargetTokens[action]
+        actionTargetTokens[action] = target
+        return previous
+    }
+
+    /// True while calls that the previous page queued may still be running.
+    var isNavigating: Bool {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        return pendingNavigations > 0
+    }
+
+    #if DEBUG
+    func testingTearDownAllRemoteCommandTargets() {
+        remoteCommandGenerationLock.lock()
+        remoteCommandConfigurationGeneration &+= 1
+        // Unlike a bridge reset this test teardown retains the listener.
+        actionListenerGeneration = remoteCommandConfigurationGeneration
+        remoteCommandGenerationLock.unlock()
+        tearDownAllRemoteCommandTargets()
+    }
+    #endif
+
+    deinit {
+        let tokensByAction = actionTargetTokens
+        guard !tokensByAction.isEmpty else {
+            return
+        }
+        if Thread.isMainThread {
+            RemoteCommandTargetTeardown.removeTokens(tokensByAction)
+        } else {
+            DispatchQueue.main.async {
+                RemoteCommandTargetTeardown.removeTokens(tokensByAction)
+            }
+        }
+    }
+
+    // A reset between addListener and registration must still invalidate that listener.
+    private var actionListenerGeneration: UInt64 = 0
+
+    override public func addListener(_ call: CAPPluginCall) {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        super.addListener(call)
+        if call.getString("eventName") == "actionHandler" {
+            actionListenerGeneration = remoteCommandConfigurationGeneration
+        }
+    }
+
+    override public func removeListener(_ call: CAPPluginCall) {
+        remoteCommandGenerationLock.lock()
+        defer { remoteCommandGenerationLock.unlock() }
+        super.removeListener(call)
+    }
+
+    override public func removeAllListeners(_ call: CAPPluginCall) {
+        resetListeners(call, onMain: Thread.isMainThread)
+    }
+
+    private func finishNavigation() {
+        remoteCommandGenerationLock.lock()
+        pendingNavigations -= 1
+        remoteCommandGenerationLock.unlock()
+    }
+
+    func resetListeners(_ call: CAPPluginCall, onMain: Bool) {
+        remoteCommandGenerationLock.lock()
+        let removed = hasListeners("actionHandler")
+        // Capacitor clears the listener arrays separately from its saved calls.
+        for case let listeners as [CAPPluginCall] in eventListeners?.allValues ?? [] {
+            for listener in listeners {
+                listener.keepAlive = false
+                bridge?.releaseCall(withID: listener.callbackId)
+            }
+        }
+        remoteCommandConfigurationGeneration &+= 1
+        let generation = remoteCommandConfigurationGeneration
+        // Capacitor resets on main at every navigation. Public removal arrives on the bridge queue.
+        if onMain {
+            super.removeAllListeners(call)
+            pendingNavigations += 1
+            // Calls from the previous page run before this marker.
+            if let capacitorBridge = bridge as? CapacitorBridge {
+                capacitorBridge.dispatchQueue.async { [weak self] in self?.finishNavigation() }
+            } else {
+                DispatchQueue.main.async { [weak self] in self?.finishNavigation() }
+            }
+        } else {
+            // Same as super, which would also resolve the call before the commands are torn down.
+            eventListeners?.removeAllObjects()
+            // Queue teardown before a new registration can observe this generation.
+            DispatchQueue.main.async {
+                self.tearDownAllRemoteCommandTargets()
+                call.resolve()
+            }
+        }
+        remoteCommandGenerationLock.unlock()
+        if onMain { tearDownAllRemoteCommandTargets() }
+        if removed {
+            bridge?.triggerWindowJSEvent(
+                eventName: "capgoMediaSessionListenersRemoved",
+                data: #"{"generation":\#(generation)}"#
+            )
+        }
+    }
 
     /// Sets the Now Playing metadata (title, artist, album, artwork).
     @objc func setMetadata(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            var info: [String: Any] = [:]
+            self.metadataRequestGeneration &+= 1
+            let requestGeneration = self.metadataRequestGeneration
+            let title = call.getString("title")
+            let artist = call.getString("artist")
+            let album = call.getString("album")
 
-            if let title = call.getString("title") {
-                info[MPMediaItemPropertyTitle] = title
-            }
-            if let artist = call.getString("artist") {
-                info[MPMediaItemPropertyArtist] = artist
-            }
-            if let album = call.getString("album") {
-                info[MPMediaItemPropertyAlbumTitle] = album
-            }
-
-            // Handle artwork
             if let artworkArray = call.getArray("artwork"),
                artworkArray.count > 0,
                let firstArtwork = artworkArray[0] as? [String: Any],
                let src = firstArtwork["src"] as? String {
                 self.loadArtwork(from: src) { image in
-                    if let image = image {
-                        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    DispatchQueue.main.async {
+                        guard requestGeneration == self.metadataRequestGeneration else {
+                            call.resolve()
+                            return
+                        }
+                        let artwork = image.map { loadedImage in
+                            MPMediaItemArtwork(boundsSize: loadedImage.size) { _ in loadedImage }
+                        }
+                        self.nowPlayingInfo = NowPlayingInfoMutator.replacingMetadata(
+                            in: self.nowPlayingInfo,
+                            title: title,
+                            artist: artist,
+                            album: album,
+                            artwork: artwork
+                        )
+                        self.publishNowPlayingInfo()
+                        call.resolve()
                     }
-                    self.updateNowPlayingInfo(info)
-                    call.resolve()
                 }
                 return
             }
 
-            self.updateNowPlayingInfo(info)
+            self.nowPlayingInfo = NowPlayingInfoMutator.replacingMetadata(
+                in: self.nowPlayingInfo,
+                title: title,
+                artist: artist,
+                album: album,
+                artwork: nil
+            )
+            self.publishNowPlayingInfo()
             call.resolve()
         }
     }
@@ -62,95 +206,24 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         DispatchQueue.main.async {
-            var info = self.nowPlayingInfo
+            var playbackUpdates: [String: Any] = [:]
 
             switch stateString {
             case "playing":
-                info[MPNowPlayingInfoPropertyPlaybackRate] = 1.0
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 1.0
             case "paused":
-                info[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
             default:
-                info[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
             }
 
-            // Keep a default rate so lockscreen scrub remains interactive even while paused.
-            info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+            playbackUpdates[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
 
-            self.updateNowPlayingInfo(info)
-            call.resolve()
-        }
-    }
-
-    /// Registers a native handler for a media session action.
-    @objc func setActionHandler(_ call: CAPPluginCall) {
-        guard let action = call.getString("action") else {
-            call.reject("action is required")
-            return
-        }
-
-        DispatchQueue.main.async {
-            let commandCenter = MPRemoteCommandCenter.shared()
-
-            switch action {
-            case "play":
-                commandCenter.playCommand.isEnabled = true
-                commandCenter.playCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "play"])
-                    return .success
-                }
-            case "pause":
-                commandCenter.pauseCommand.isEnabled = true
-                commandCenter.pauseCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "pause"])
-                    return .success
-                }
-            case "nexttrack":
-                commandCenter.nextTrackCommand.isEnabled = true
-                commandCenter.nextTrackCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
-                    return .success
-                }
-            case "previoustrack":
-                commandCenter.previousTrackCommand.isEnabled = true
-                commandCenter.previousTrackCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
-                    return .success
-                }
-            case "seekforward":
-                commandCenter.skipForwardCommand.isEnabled = true
-                commandCenter.skipForwardCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
-                    return .success
-                }
-            case "seekbackward":
-                commandCenter.skipBackwardCommand.isEnabled = true
-                commandCenter.skipBackwardCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
-                    return .success
-                }
-            case "stop":
-                commandCenter.stopCommand.isEnabled = true
-                commandCenter.stopCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "stop"])
-                    return .success
-                }
-            case "seekto":
-                commandCenter.changePlaybackPositionCommand.isEnabled = true
-                commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
-                    guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
-                        return .commandFailed
-                    }
-                    self?.notifyListeners("actionHandler", data: [
-                        "action": "seekto",
-                        "seekTime": positionEvent.positionTime
-                    ])
-                    return .success
-                }
-            default:
-                call.reject("Unsupported action: \(action)")
-                return
-            }
-
+            self.nowPlayingInfo = NowPlayingInfoMutator.mergingPlaybackFields(
+                into: self.nowPlayingInfo,
+                updates: playbackUpdates
+            )
+            self.publishNowPlayingInfo()
             call.resolve()
         }
     }
@@ -158,22 +231,29 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Updates playback position state (duration, position, playbackRate).
     @objc func setPositionState(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            var info = self.nowPlayingInfo
+            var playbackUpdates: [String: Any] = [:]
 
             if let duration = call.getDouble("duration") {
-                info[MPMediaItemPropertyPlaybackDuration] = max(0, duration)
+                playbackUpdates[MPMediaItemPropertyPlaybackDuration] = max(0, duration)
             }
             if let position = call.getDouble("position") {
-                let duration = (info[MPMediaItemPropertyPlaybackDuration] as? Double) ?? call.getDouble("duration") ?? 0
+                let duration = (playbackUpdates[MPMediaItemPropertyPlaybackDuration] as? Double)
+                    ?? (self.nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] as? Double)
+                    ?? call.getDouble("duration")
+                    ?? 0
                 let clampedPosition = max(0, min(position, max(0, duration)))
-                info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clampedPosition
+                playbackUpdates[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clampedPosition
             }
             if let playbackRate = call.getDouble("playbackRate") {
-                info[MPNowPlayingInfoPropertyPlaybackRate] = playbackRate
+                playbackUpdates[MPNowPlayingInfoPropertyPlaybackRate] = playbackRate
             }
-            info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+            playbackUpdates[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
 
-            self.updateNowPlayingInfo(info)
+            self.nowPlayingInfo = NowPlayingInfoMutator.mergingPlaybackFields(
+                into: self.nowPlayingInfo,
+                updates: playbackUpdates
+            )
+            self.publishNowPlayingInfo()
             call.resolve()
         }
     }
@@ -187,7 +267,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["orphanMediaButtonGuardCount": 0])
     }
 
-    private func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {
+    fileprivate func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {
         guard let url = URL(string: urlString) else {
             completion(nil)
             return
@@ -215,8 +295,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }.resume()
     }
 
-    private func updateNowPlayingInfo(_ info: [String: Any]) {
-        nowPlayingInfo.merge(info) { _, new in new }
+    fileprivate func publishNowPlayingInfo() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
     }
 }
