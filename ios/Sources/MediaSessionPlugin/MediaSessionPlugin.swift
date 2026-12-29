@@ -2,55 +2,84 @@ import Capacitor
 import Foundation
 import MediaPlayer
 
+protocol RemoteCommandControlling: AnyObject {
+    var isEnabled: Bool { get set }
+    func addTarget(handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) -> Any
+    func removeTarget(_ target: Any?)
+}
+
+extension MPRemoteCommand: RemoteCommandControlling {}
+
 @objc(MediaSessionPlugin)
 public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
+    private static let danglingCallbackId = "-1"
+    static let metadataKeys: [String] = [
+        MPMediaItemPropertyTitle,
+        MPMediaItemPropertyArtist,
+        MPMediaItemPropertyAlbumTitle,
+        MPMediaItemPropertyArtwork
+    ]
+
     private let pluginVersion: String = "9.0.4"
     public let identifier = "MediaSessionPlugin"
     public let jsName = "MediaSession"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "setMetadata", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setPlaybackState", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "setActionHandler", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setActionHandler", returnType: CAPPluginReturnCallback),
         CAPPluginMethod(name: "setPositionState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPluginVersion", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getDiagnosticState", returnType: CAPPluginReturnPromise)
     ]
 
-    private var nowPlayingInfo: [String: Any] = [:]
-    private var registeredCommands: Set<String> = []
+    var nowPlayingInfo: [String: Any] = [:]
+    private var actionHandlerCalls: [String: CAPPluginCall] = [:]
+    private var commandTargets: [String: Any] = [:]
+    private var commandObjects: [String: RemoteCommandControlling] = [:]
+    private(set) var metadataRequestId: UInt64 = 0
 
-    /// Sets the Now Playing metadata (title, artist, album, artwork).
+    deinit {
+        for (action, token) in commandTargets {
+            commandObjects[action]?.removeTarget(token)
+        }
+        commandTargets.removeAll()
+        commandObjects.removeAll()
+        for call in actionHandlerCalls.values {
+            call.keepAlive = false
+            bridge?.releaseCall(withID: call.callbackId)
+        }
+        actionHandlerCalls.removeAll()
+    }
+
+    /// Sets the Now Playing metadata (title, artist, album, artwork), replacing prior metadata fields.
     @objc func setMetadata(_ call: CAPPluginCall) {
+        let title = call.getString("title")
+        let artist = call.getString("artist")
+        let album = call.getString("album")
+        let artworkSrc: String? = {
+            guard let artworkArray = call.getArray("artwork"),
+                  let firstArtwork = artworkArray.first as? [String: Any],
+                  let src = firstArtwork["src"] as? String else {
+                return nil
+            }
+            return src
+        }()
+
         DispatchQueue.main.async {
-            var info: [String: Any] = [:]
+            let requestId = self.beginMetadataUpdate(title: title, artist: artist, album: album)
 
-            if let title = call.getString("title") {
-                info[MPMediaItemPropertyTitle] = title
-            }
-            if let artist = call.getString("artist") {
-                info[MPMediaItemPropertyArtist] = artist
-            }
-            if let album = call.getString("album") {
-                info[MPMediaItemPropertyAlbumTitle] = album
-            }
-
-            // Handle artwork
-            if let artworkArray = call.getArray("artwork"),
-               artworkArray.count > 0,
-               let firstArtwork = artworkArray[0] as? [String: Any],
-               let src = firstArtwork["src"] as? String {
-                self.loadArtwork(from: src) { image in
-                    if let image = image {
-                        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                    }
-                    self.updateNowPlayingInfo(info)
-                    call.resolve()
-                }
+            guard let src = artworkSrc else {
+                call.resolve()
                 return
             }
 
-            self.updateNowPlayingInfo(info)
-            call.resolve()
+            self.loadArtwork(from: src) { image in
+                if let image = image {
+                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    self.applyLoadedArtwork(artwork, for: requestId)
+                }
+                call.resolve()
+            }
         }
     }
 
@@ -81,77 +110,21 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// Registers a native handler for a media session action.
+    /// Registers, replaces, or removes a native handler for a media session action.
     @objc func setActionHandler(_ call: CAPPluginCall) {
         guard let action = call.getString("action") else {
             call.reject("action is required")
             return
         }
 
-        DispatchQueue.main.async {
-            let commandCenter = MPRemoteCommandCenter.shared()
+        let hasHandler = !call.callbackId.isEmpty && call.callbackId != Self.danglingCallbackId
 
-            switch action {
-            case "play":
-                commandCenter.playCommand.isEnabled = true
-                commandCenter.playCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "play"])
-                    return .success
-                }
-            case "pause":
-                commandCenter.pauseCommand.isEnabled = true
-                commandCenter.pauseCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "pause"])
-                    return .success
-                }
-            case "nexttrack":
-                commandCenter.nextTrackCommand.isEnabled = true
-                commandCenter.nextTrackCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "nexttrack"])
-                    return .success
-                }
-            case "previoustrack":
-                commandCenter.previousTrackCommand.isEnabled = true
-                commandCenter.previousTrackCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "previoustrack"])
-                    return .success
-                }
-            case "seekforward":
-                commandCenter.skipForwardCommand.isEnabled = true
-                commandCenter.skipForwardCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekforward"])
-                    return .success
-                }
-            case "seekbackward":
-                commandCenter.skipBackwardCommand.isEnabled = true
-                commandCenter.skipBackwardCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "seekbackward"])
-                    return .success
-                }
-            case "stop":
-                commandCenter.stopCommand.isEnabled = true
-                commandCenter.stopCommand.addTarget { [weak self] _ in
-                    self?.notifyListeners("actionHandler", data: ["action": "stop"])
-                    return .success
-                }
-            case "seekto":
-                commandCenter.changePlaybackPositionCommand.isEnabled = true
-                commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
-                    guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
-                        return .commandFailed
-                    }
-                    self?.notifyListeners("actionHandler", data: [
-                        "action": "seekto",
-                        "seekTime": positionEvent.positionTime
-                    ])
-                    return .success
-                }
-            default:
+        DispatchQueue.main.async {
+            guard let command = self.remoteCommand(for: action, in: .shared()) else {
                 call.reject("Unsupported action: \(action)")
                 return
             }
-
-            call.resolve()
+            self.applyActionHandler(action: action, call: hasHandler ? call : nil, command: command)
         }
     }
 
@@ -187,7 +160,131 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["orphanMediaButtonGuardCount": 0])
     }
 
-    private func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {
+    func applyActionHandler(
+        action: String,
+        call: CAPPluginCall?,
+        command: RemoteCommandControlling
+    ) {
+        if let existingToken = commandTargets.removeValue(forKey: action) {
+            (commandObjects.removeValue(forKey: action) ?? command).removeTarget(existingToken)
+        }
+        if let existingCall = actionHandlerCalls.removeValue(forKey: action) {
+            existingCall.keepAlive = false
+            bridge?.releaseCall(withID: existingCall.callbackId)
+        }
+
+        guard let call = call else {
+            command.isEnabled = false
+            return
+        }
+
+        call.keepAlive = true
+        actionHandlerCalls[action] = call
+        command.isEnabled = true
+
+        let token = command.addTarget { [weak self] event in
+            guard let self = self else {
+                return .commandFailed
+            }
+            if action == "seekto" {
+                guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                    return .commandFailed
+                }
+                self.dispatchAction(action: action, seekTime: positionEvent.positionTime)
+                return .success
+            }
+            self.dispatchAction(action: action)
+            return .success
+        }
+        commandTargets[action] = token
+        commandObjects[action] = command
+    }
+
+    func dispatchAction(action: String, seekTime: TimeInterval? = nil) {
+        var data: [String: Any] = ["action": action]
+        if let seekTime = seekTime {
+            data["seekTime"] = seekTime
+        }
+        actionHandlerCalls[action]?.resolve(data)
+        notifyListeners("actionHandler", data: data)
+    }
+
+    @discardableResult
+    func beginMetadataUpdate(
+        title: String?,
+        artist: String?,
+        album: String?,
+        artwork: MPMediaItemArtwork? = nil
+    ) -> UInt64 {
+        metadataRequestId &+= 1
+        applyMetadata(title: title, artist: artist, album: album, artwork: artwork)
+        return metadataRequestId
+    }
+
+    func applyMetadata(
+        title: String?,
+        artist: String?,
+        album: String?,
+        artwork: MPMediaItemArtwork?
+    ) {
+        var info = nowPlayingInfo
+        for key in Self.metadataKeys {
+            info.removeValue(forKey: key)
+        }
+        if let title = title {
+            info[MPMediaItemPropertyTitle] = title
+        }
+        if let artist = artist {
+            info[MPMediaItemPropertyArtist] = artist
+        }
+        if let album = album {
+            info[MPMediaItemPropertyAlbumTitle] = album
+        }
+        if let artwork = artwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+        nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo.isEmpty ? nil : nowPlayingInfo
+    }
+
+    @discardableResult
+    func applyLoadedArtwork(_ artwork: MPMediaItemArtwork, for requestId: UInt64) -> Bool {
+        guard requestId == metadataRequestId else {
+            return false
+        }
+        var info = nowPlayingInfo
+        info[MPMediaItemPropertyArtwork] = artwork
+        nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
+        return true
+    }
+}
+
+extension MediaSessionPlugin {
+    func remoteCommand(for action: String, in commandCenter: MPRemoteCommandCenter) -> MPRemoteCommand? {
+        switch action {
+        case "play":
+            return commandCenter.playCommand
+        case "pause":
+            return commandCenter.pauseCommand
+        case "nexttrack":
+            return commandCenter.nextTrackCommand
+        case "previoustrack":
+            return commandCenter.previousTrackCommand
+        case "seekforward":
+            return commandCenter.skipForwardCommand
+        case "seekbackward":
+            return commandCenter.skipBackwardCommand
+        case "stop":
+            return commandCenter.stopCommand
+        case "seekto":
+            return commandCenter.changePlaybackPositionCommand
+        default:
+            return nil
+        }
+    }
+
+    func loadArtwork(from urlString: String, completion: @escaping (UIImage?) -> Void) {
         guard let url = URL(string: urlString) else {
             completion(nil)
             return
@@ -215,7 +312,7 @@ public class MediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }.resume()
     }
 
-    private func updateNowPlayingInfo(_ info: [String: Any]) {
+    func updateNowPlayingInfo(_ info: [String: Any]) {
         nowPlayingInfo.merge(info) { _, new in new }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
     }
